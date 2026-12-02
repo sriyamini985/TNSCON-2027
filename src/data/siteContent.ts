@@ -354,9 +354,9 @@ export const siteContent = {
       { name: 'Dr. G. Venugopal', designation: 'Executive Member', photo: '/assets/images/committee/dr_g_venugopal.jpg' },
       { name: 'Dr. Sanjay Thumati', designation: 'Executive Member', photo: '/assets/images/committee/dr_t_sanjay.png' },
       { name: 'Dr. P.V.K. Kishore', designation: 'Executive Member', photo: '/assets/images/committee/dr_pvk_kishore.jpg' },
-      { name: 'Dr. Dasari Srinivas', designation: 'Executive Member', photo: '/assets/images/committee/dr_dasari_srinivas.jpg' },
+      { name: 'Dr. Dasari Srinivas', designation: 'Executive Member' },
       { name: 'Dr. P. Ranjith', designation: 'Executive Member', photo: '/assets/images/committee/dr_p_ranjith.jpg' },
-      { name: 'Dr. G. Rajashekar Reddy', designation: 'Executive Member', photo: '/assets/images/committee/dr_g_rajashekar_reddy.jpg' },
+      { name: 'Dr. G. Rajashekar Reddy', designation: 'Executive Member' },
       { name: 'Prof. M. Vijaya Saradhi', designation: 'Ex-Officio Member', photo: '/assets/images/committee/dr_vijaya_saradhi.png' },
     ],
 
