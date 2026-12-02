@@ -17,7 +17,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   const isLight = variant === 'light';
   const subtitleColor = isLight ? 'text-[#FAF5ED]/85' : 'text-[#556070]';
 
-  // Specific height scales matching the official logo aspect ratio (1024x428, ~2.39:1)
+  // Specific height scales matching the official logo aspect ratio (1024x391, ~2.62:1)
   const logoHeights = {
     sm: 'h-8 sm:h-9',
     md: 'h-10 sm:h-11',

@@ -66,7 +66,7 @@ export const Navbar: React.FC = () => {
             src="/assets/images/tnscon_logo.png"
             alt="TNSCON 2027 Official Logo"
             className="h-[44px] w-auto object-contain flex-shrink-0 transition-transform duration-200 group-hover:scale-[1.02]"
-            width="105"
+            width="115"
             height="44"
           />
           <div className="flex flex-col text-left whitespace-nowrap">
