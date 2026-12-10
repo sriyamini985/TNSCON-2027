@@ -224,24 +224,38 @@ export const Footer: React.FC = () => {
         </div>
 
         {/* Bottom Copyright Strip */}
-        <div className="mt-14 pt-8 border-t border-[#FAF5ED]/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#FAF5ED]/60">
-          <p>
-            © 2027 Telangana Neurosciences Society. All rights reserved. ·{' '}
-            <a
-              href="https://www.telangananeuro.com/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[#FFCC00] hover:underline"
-            >
-              telangananeuro.com
-            </a>
-          </p>
-          <div className="flex items-center gap-4 text-[11px]">
-            <span>11th Annual Conference</span>
-            <span>•</span>
-            <span>Managed by CMC</span>
-            <span>•</span>
-            <span>Hyderabad, Telangana</span>
+        <div className="mt-14 pt-8 border-t border-[#FAF5ED]/10 flex flex-col lg:flex-row items-center justify-between gap-4 text-xs text-[#FAF5ED]/60">
+          <div className="text-center lg:text-left space-y-1">
+            <p>
+              © 2027 Telangana Neurosciences Society. All rights reserved. ·{' '}
+              <a
+                href="https://www.telangananeuro.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#FFCC00] hover:underline"
+              >
+                telangananeuro.com
+              </a>
+            </p>
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2 sm:gap-3 text-[11px] text-[#FAF5ED]/55">
+              <span>11th Annual Conference</span>
+              <span>•</span>
+              <span>Managed by CMC</span>
+              <span>•</span>
+              <span>Hyderabad, Telangana</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-5 sm:gap-6 text-xs sm:text-[13px] text-[#FAF5ED]/75">
+            <Link to="/privacy-policy" className="hover:text-[#FFCC00] transition-colors">
+              Privacy Policy
+            </Link>
+            <Link to="/terms-conditions" className="hover:text-[#FFCC00] transition-colors">
+              Terms &amp; Conditions
+            </Link>
+            <Link to="/cookies-policy" className="hover:text-[#FFCC00] transition-colors">
+              Cookies Policy
+            </Link>
           </div>
         </div>
 

@@ -14,6 +14,9 @@ import { VenuePage } from './pages/Venue/VenuePage';
 import { ContactPage } from './pages/Contact/ContactPage';
 import { AdminPage } from './pages/Admin/AdminPage';
 import { AbstractViewerPage } from './pages/AbstractViewer/AbstractViewerPage';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicy/PrivacyPolicyPage';
+import { TermsConditionsPage } from './pages/TermsConditions/TermsConditionsPage';
+import { CookiesPolicyPage } from './pages/CookiesPolicy/CookiesPolicyPage';
 
 // Scroll to top helper on route change
 function ScrollToTop() {
@@ -60,6 +63,9 @@ function AppContent() {
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/abstract-viewer" element={<AbstractViewerPage />} />
           <Route path="/abstracts" element={<AbstractViewerPage />} />
+          <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+          <Route path="/terms-conditions" element={<TermsConditionsPage />} />
+          <Route path="/cookies-policy" element={<CookiesPolicyPage />} />
           {/* Catch-all fallback */}
           <Route path="*" element={<HomePage />} />
         </Routes>
