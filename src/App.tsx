@@ -58,6 +58,7 @@ function AppContent() {
           <Route path="/speakers" element={<CommitteePage />} />
           <Route path="/abstract-submission" element={<AbstractSubmissionPage />} />
           <Route path="/registration" element={<RegistrationPage />} />
+          <Route path="/registration/success" element={<RegistrationPage />} />
           <Route path="/venue" element={<VenuePage />} />
           <Route path="/contact" element={<ContactPage />} />
           <Route path="/admin" element={<AdminPage />} />

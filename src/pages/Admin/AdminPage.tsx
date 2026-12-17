@@ -196,7 +196,9 @@ export const AdminPage: React.FC = () => {
 
   // Metrics Calculation
   const totalRegs = registrations.length;
-  const pendingRegs = registrations.filter(r => r.registrationStatus === 'Pending Verification').length;
+  const pendingRegs = registrations.filter(
+    r => r.registrationStatus === 'Pending Verification' || r.registrationStatus === 'Pending Payment'
+  ).length;
   const verifiedRegs = registrations.filter(r => r.registrationStatus === 'Verified').length;
   const totalRevenue = registrations
     .filter(r => r.registrationStatus === 'Verified')
@@ -213,7 +215,9 @@ export const AdminPage: React.FC = () => {
         r.firstName.toLowerCase().includes(q) ||
         r.email.toLowerCase().includes(q) ||
         r.mobile.includes(q) ||
-        r.transactionId.toLowerCase().includes(q) ||
+        (r.transactionId || '').toLowerCase().includes(q) ||
+        (r.razorpayOrderId || '').toLowerCase().includes(q) ||
+        (r.razorpayPaymentId || '').toLowerCase().includes(q) ||
         r.hospital.toLowerCase().includes(q);
       if (!match) return false;
     }
@@ -577,9 +581,12 @@ export const AdminPage: React.FC = () => {
                   className="p-2 text-xs rounded-lg border border-[#E5DCCB] bg-[#FAF5ED] text-[#182230] font-medium"
                 >
                   <option value="All">All Statuses</option>
+                  <option value="Verified">Verified / Paid</option>
+                  <option value="Pending Payment">Pending Payment</option>
                   <option value="Pending Verification">Pending Verification</option>
-                  <option value="Verified">Verified</option>
+                  <option value="Payment Failed">Payment Failed</option>
                   <option value="Rejected">Rejected</option>
+                  <option value="Refunded">Refunded</option>
                 </select>
 
                 <select
@@ -588,9 +595,8 @@ export const AdminPage: React.FC = () => {
                   className="p-2 text-xs rounded-lg border border-[#E5DCCB] bg-[#FAF5ED] text-[#182230] font-medium"
                 >
                   <option value="All">All Categories</option>
-                  <option value="TNS Member Delegate">TNS Member Delegate</option>
-                  <option value="Non-Member Delegate">Non-Member Delegate</option>
-                  <option value="PG Resident / Fellow">PG Resident / Fellow</option>
+                  <option value="Delegate">Delegate</option>
+                  <option value="Resident">Resident</option>
                   <option value="Accompanying Person">Accompanying Person</option>
                 </select>
               </div>
@@ -653,18 +659,30 @@ export const AdminPage: React.FC = () => {
                             ₹{reg.fee.toLocaleString('en-IN')}
                           </td>
                           <td className="py-3 px-4 font-manrope text-xs text-[#182230]">
-                            {reg.transactionId}
+                            <span className="block font-semibold">
+                              {reg.razorpayPaymentId || reg.transactionId || 'Pending'}
+                            </span>
+                            {reg.razorpayOrderId && (
+                              <span className="text-[10px] text-[#556070] block">
+                                {reg.razorpayOrderId} {reg.paymentMethod ? `• ${reg.paymentMethod.toUpperCase()}` : ''}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4">
-                            <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                            <span className={`px-2 py-0.5 rounded text-[11px] font-bold block w-fit ${
                               reg.registrationStatus === 'Verified'
                                 ? 'bg-emerald-100 text-emerald-800'
-                                : reg.registrationStatus === 'Rejected'
+                                : reg.registrationStatus === 'Rejected' || reg.registrationStatus === 'Payment Failed'
                                 ? 'bg-red-100 text-red-800'
                                 : 'bg-amber-100 text-amber-800'
                             }`}>
                               {reg.registrationStatus}
                             </span>
+                            {reg.paymentStatus && (
+                              <span className="text-[10px] text-[#556070] mt-0.5 block font-medium">
+                                Pay: {reg.paymentStatus}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-right">
                             <div className="flex items-center justify-end gap-1.5">
@@ -851,12 +869,22 @@ export const AdminPage: React.FC = () => {
                   <span className="text-[#182230]">{selectedReg.mobile} • {selectedReg.email}</span>
                 </div>
                 <div>
-                  <span className="text-[#556070] block">UTR Reference:</span>
-                  <strong className="font-manrope text-[#182230]">{selectedReg.transactionId}</strong>
+                  <span className="text-[#556070] block">Payment Reference / UTR:</span>
+                  <strong className="font-manrope text-[#182230]">
+                    {selectedReg.razorpayPaymentId || selectedReg.transactionId || 'Pending'}
+                  </strong>
+                  {selectedReg.razorpayOrderId && (
+                    <span className="block text-[11px] text-[#556070] mt-0.5">
+                      Order: {selectedReg.razorpayOrderId} {selectedReg.paymentMethod ? `(${selectedReg.paymentMethod.toUpperCase()})` : ''}
+                    </span>
+                  )}
                 </div>
                 <div>
-                  <span className="text-[#556070] block">Amount Paid:</span>
+                  <span className="text-[#556070] block">Amount &amp; Payment Status:</span>
                   <strong className="font-manrope text-base text-emerald-700">₹{selectedReg.fee}</strong>
+                  <span className="block text-[11px] font-semibold text-[#003399]">
+                    {selectedReg.paymentStatus} ({selectedReg.paymentGateway || 'MANUAL'})
+                  </span>
                 </div>
               </div>
 
@@ -951,12 +979,22 @@ export const AdminPage: React.FC = () => {
                       mobile: selectedReg.mobile,
                       email: selectedReg.email,
                       category: selectedReg.category,
+                      speciality: selectedReg.speciality,
+                      attendNeurologyCme: selectedReg.attendNeurologyCme,
+                      baseFee: selectedReg.baseFee,
+                      workshopFee: selectedReg.workshopFee,
+                      gstFee: selectedReg.gstFee,
                       fee: selectedReg.fee,
-                      includeWorkshop: false,
-                      transactionId: selectedReg.transactionId,
+                      includeWorkshop: Boolean(selectedReg.workshopFee && selectedReg.workshopFee > 0),
+                      transactionId: selectedReg.razorpayPaymentId || selectedReg.transactionId || '',
                       paymentScreenshotBase64: ''
                     },
-                    submittedAt: new Date(selectedReg.createdAt).toLocaleDateString('en-IN')
+                    submittedAt: selectedReg.paidAt || selectedReg.createdAt,
+                    paymentStatus: selectedReg.paymentStatus,
+                    razorpayOrderId: selectedReg.razorpayOrderId,
+                    razorpayPaymentId: selectedReg.razorpayPaymentId,
+                    paymentMethod: selectedReg.paymentMethod,
+                    paidAt: selectedReg.paidAt
                   });
                 }}
                 className="py-2.5 px-4 rounded-lg bg-[#003399] hover:bg-[#002266] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"

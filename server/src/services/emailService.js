@@ -355,6 +355,129 @@ export const sendRegistrationApprovedEmail = async (reg) => {
   return { ...result, to: reg.email };
 };
 
+export const sendRazorpayPaymentSuccessEmail = async (reg, payment = null) => {
+  const fullName = `${reg.title || ''} ${reg.firstName} ${reg.lastName || ''}`.trim();
+  const paymentId = reg.razorpayPaymentId || payment?.razorpayPaymentId || reg.transactionId || 'Confirmed';
+  const orderId = reg.razorpayOrderId || payment?.razorpayOrderId || 'N/A';
+  const method = (reg.paymentMethod || payment?.paymentMethod || 'Online').toUpperCase();
+  const paidDate = reg.paidAt || payment?.paidAt || new Date();
+  const formattedPaidDate = new Date(paidDate).toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+
+  const html = getEmailTemplate(
+    'Payment Confirmed & Registration Approved',
+    `TNSCON 2027 Payment Receipt & Confirmed Registration — ${reg.registrationId}`,
+    `
+    <div style="text-align: center; margin-bottom: 24px;">
+      <div style="display: inline-block; background-color: #ECFDF5; border: 2px solid #059669; border-radius: 50px; padding: 8px 24px;">
+        <span style="color: #065F46; font-size: 15px; font-weight: bold; letter-spacing: 0.5px;">
+          ✓ PAYMENT PAID & REGISTRATION CONFIRMED
+        </span>
+      </div>
+    </div>
+
+    <p style="font-size: 16px; margin-bottom: 12px;">Dear <strong>${fullName}</strong>,</p>
+
+    <p style="line-height: 1.6; color: #182230;">
+      Thank you for completing your online registration payment for <strong>TNSCON 2027 — The 11th Annual Conference of Telangana Neurosciences Society</strong>. Your payment has been verified with Razorpay and your delegate pass is confirmed.
+    </p>
+
+    <div style="background-color: #FFFDF9; border: 2px solid #D49B00; border-radius: 12px; padding: 20px 16px; margin: 20px 0; box-shadow: 0 4px 14px rgba(212,155,0,0.12);">
+      <div style="border-bottom: 1px solid #E5DCCB; padding-bottom: 14px; margin-bottom: 14px; text-align: center;">
+        <span style="font-size: 11px; text-transform: uppercase; color: #556070; font-weight: bold; letter-spacing: 1.5px; display: block; margin-bottom: 6px;">
+          Confirmed Registration ID
+        </span>
+        <span style="font-size: 26px; font-weight: 800; color: #003399; letter-spacing: 1.5px; display: inline-block; background: #FAF5ED; padding: 6px 22px; border-radius: 8px; border: 1.5px solid #D49B00;">
+          ${reg.registrationId}
+        </span>
+      </div>
+
+      <table style="width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.5;">
+        <tr style="border-bottom: 1px solid #F0E8D8;">
+          <td style="padding: 9px 0; color: #556070; font-weight: 600;">Payment Status:</td>
+          <td style="padding: 9px 0; text-align: right;">
+            <span style="display: inline-block; background: #ECFDF5; border: 1px solid #059669; color: #065F46; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: bold;">
+              ✓ PAID
+            </span>
+          </td>
+        </tr>
+        <tr style="border-bottom: 1px solid #F0E8D8;">
+          <td style="padding: 9px 0; color: #556070; font-weight: 600;">Amount Paid:</td>
+          <td style="padding: 9px 0; text-align: right; font-weight: 800; color: #003399; font-size: 16px;">₹${Number(reg.fee).toLocaleString('en-IN')} (${reg.currency || 'INR'})</td>
+        </tr>
+        <tr style="border-bottom: 1px solid #F0E8D8;">
+          <td style="padding: 9px 0; color: #556070; font-weight: 600;">Delegate Name:</td>
+          <td style="padding: 9px 0; text-align: right; font-weight: bold; color: #182230;">${fullName}</td>
+        </tr>
+        <tr style="border-bottom: 1px solid #F0E8D8;">
+          <td style="padding: 9px 0; color: #556070; font-weight: 600;">Category & Track:</td>
+          <td style="padding: 9px 0; text-align: right; font-weight: 600; color: #003399;">
+            ${reg.category} (${reg.speciality || 'Neurosurgery'}${reg.speciality === 'Neurology' ? ` • CME 12th March: ${reg.attendNeurologyCme || 'Yes'}` : ''})
+          </td>
+        </tr>
+        <tr style="border-bottom: 1px solid #F0E8D8;">
+          <td style="padding: 9px 0; color: #556070; font-weight: 600;">Payment Method:</td>
+          <td style="padding: 9px 0; text-align: right; font-weight: 600; color: #182230;">Razorpay (${method})</td>
+        </tr>
+        <tr style="border-bottom: 1px solid #F0E8D8;">
+          <td style="padding: 9px 0; color: #556070; font-weight: 600;">Paid On:</td>
+          <td style="padding: 9px 0; text-align: right; color: #182230;">${formattedPaidDate}</td>
+        </tr>
+        <tr style="border-bottom: 1px solid #F0E8D8;">
+          <td colspan="2" style="padding: 9px 0;">
+            <div style="color: #556070; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Razorpay Payment Reference:</div>
+            <div style="font-family: Consolas, Monaco, monospace; font-size: 12.5px; font-weight: bold; color: #182230; background: #FAF5ED; padding: 6px 10px; border-radius: 6px; border: 1px solid #E5DCCB; word-break: break-all;">
+              Payment ID: ${paymentId}<br>Order ID: ${orderId}
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td colspan="2" style="padding: 9px 0 4px 0;">
+            <div style="color: #556070; font-size: 12px; font-weight: 600; margin-bottom: 3px;">Institution / Hospital:</div>
+            <div style="color: #182230; font-size: 13px; font-weight: 600;">${reg.hospital || 'Not Specified'}</div>
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div style="background-color: #FAF5ED; border-left: 4px solid #003399; padding: 16px 20px; margin: 20px 0; border-radius: 0 8px 8px 0; border-top: 1px solid #E5DCCB; border-right: 1px solid #E5DCCB; border-bottom: 1px solid #E5DCCB;">
+      <p style="margin: 0 0 6px 0; font-size: 14px;"><strong>Conference Dates:</strong> 12th – 14th March 2027 (Friday to Sunday)</p>
+      <p style="margin: 0 0 6px 0; font-size: 14px;"><strong>Venue:</strong> Conference Hall, Rajeev Gandhi Terminal, Begumpet Airport, Hyderabad</p>
+      <p style="margin: 0; font-size: 13px; color: #556070;">Official Conference Portal: <a href="https://www.tnscon2027hyd.com" style="color: #003399; text-decoration: underline; font-weight: 600;">www.tnscon2027hyd.com</a></p>
+    </div>
+
+    <p style="font-size: 13.5px; line-height: 1.6; color: #374151;">
+      Please save this email and your <strong>Registration ID (${reg.registrationId})</strong> for badge printing and kit collection at the venue.
+    </p>
+
+    <p style="margin-top: 28px; font-size: 14px; line-height: 1.6;">
+      Warm regards,<br>
+      <strong>Dr. R.T.S. Naik</strong> — Organizing Chairman<br>
+      <strong>Dr. Chandrakanth Tapsi</strong> — Organizing Secretary<br>
+      <span style="color: #556070; font-size: 13px;">TNSCON 2027 Organizing Secretariat • Telangana Neurosciences Society</span>
+    </p>
+    `
+  );
+
+  const fromAddress = process.env.SMTP_FROM || process.env.SMTP_USER || 'info@tnscon2027hyd.com';
+  const fromName = process.env.SMTP_FROM_NAME || 'TNSCON 2027 Secretariat';
+
+  const mailOptions = {
+    from: `"${fromName}" <${fromAddress}>`,
+    to: reg.email,
+    subject: `[PAID & CONFIRMED] TNSCON 2027 Registration Receipt — ${reg.registrationId}`,
+    html
+  };
+
+  const result = await sendMailWithFallback(mailOptions);
+  return { ...result, to: reg.email };
+};
+
 export const sendAbstractSubmittedEmail = async (abs) => {
   const html = getEmailTemplate(
     'Abstract Submission Received',

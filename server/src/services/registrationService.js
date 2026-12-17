@@ -38,21 +38,25 @@ export const checkDuplicates = async ({ email, mobile, transactionId, excludeId 
   if (existing.mobile === mobile) {
     return 'This mobile number is already registered.';
   }
-  if (existing.transactionId.toLowerCase() === (transactionId || '').toLowerCase()) {
+  if (
+    transactionId &&
+    existing.transactionId &&
+    existing.transactionId.toLowerCase() === transactionId.toLowerCase()
+  ) {
     return 'This Transaction / UTR reference number has already been submitted.';
   }
 
   return 'A duplicate registration record already exists.';
 };
 
-export const generateRegistrationId = async () => {
-  const highest = await prisma.registration.findFirst({
+export const generateRegistrationId = async (db = prisma) => {
+  const highest = await db.registration.findFirst({
     orderBy: { id: 'desc' },
     select: { id: true }
   });
   let nextNum = (highest ? highest.id : 0) + 1;
   let formatted = `TNS-${String(nextNum).padStart(3, '0')}`;
-  while (await prisma.registration.findUnique({ where: { registrationId: formatted } })) {
+  while (await db.registration.findUnique({ where: { registrationId: formatted } })) {
     nextNum++;
     formatted = `TNS-${String(nextNum).padStart(3, '0')}`;
   }
@@ -85,10 +89,12 @@ export const createRegistration = async (data) => {
       baseFee: data.baseFee ? parseFloat(data.baseFee) : null,
       workshopFee: data.workshopFee ? parseFloat(data.workshopFee) : null,
       gstFee: data.gstFee ? parseFloat(data.gstFee) : null,
-      transactionId: data.transactionId.trim(),
+      currency: data.currency || 'INR',
+      paymentGateway: data.paymentGateway || 'MANUAL',
+      transactionId: data.transactionId ? data.transactionId.trim() : null,
       paymentScreenshot: data.paymentScreenshot || '',
-      registrationStatus: 'Pending Verification',
-      paymentStatus: 'Verification Pending',
+      registrationStatus: data.registrationStatus || 'Pending Verification',
+      paymentStatus: data.paymentStatus || 'Verification Pending',
       exportStatus: 'Pending'
     }
   });

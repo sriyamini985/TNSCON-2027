@@ -26,22 +26,69 @@ model Registration {
   pinCode            String?
   mobile             String    @unique
   email              String    @unique
-  category           String
-  fee                Float
-  baseFee            Float?
-  workshopFee        Float?
-  gstFee             Float?
-  transactionId      String    @unique
-  paymentScreenshot  String    @db.Text
-  registrationStatus String    @default("Pending Verification")
-  paymentStatus      String    @default("Verification Pending")
-  exportStatus       String    @default("Pending")
-  adminNotes         String?   @db.Text
-  rejectionReason    String?   @db.Text
-  verifiedAt         DateTime?
-  verifiedBy         String?
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  category                String
+  fee                     Float
+  baseFee                 Float?
+  workshopFee             Float?
+  gstFee                  Float?
+  currency                String    @default("INR")
+  paymentGateway          String    @default("MANUAL")
+  transactionId           String?   @unique
+  razorpayOrderId         String?
+  razorpayPaymentId       String?
+  paymentMethod           String?
+  paymentScreenshot       String?   @default("") @db.Text
+  registrationStatus      String    @default("Pending Verification")
+  paymentStatus           String    @default("Verification Pending")
+  exportStatus            String    @default("Pending")
+  adminNotes              String?   @db.Text
+  rejectionReason         String?   @db.Text
+  paidAt                  DateTime?
+  confirmationEmailSentAt DateTime?
+  verifiedAt              DateTime?
+  verifiedBy              String?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+  payments                Payment[]
+
+  @@index([razorpayOrderId])
+  @@index([razorpayPaymentId])
+}
+
+model Payment {
+  id                   Int          @id @default(autoincrement())
+  registrationId       Int
+  registration         Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  registrationCode     String
+  gateway              String       @default("RAZORPAY")
+  razorpayOrderId      String       @unique
+  razorpayPaymentId    String?      @unique
+  razorpaySignature    String?
+  amount               Float
+  amountPaise          Int
+  currency             String       @default("INR")
+  status               String       @default("Pending")
+  paymentMethod        String?
+  transactionReference String?
+  failureReason        String?      @db.Text
+  paidAt               DateTime?
+  rawPayload           String?      @db.Text
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  @@index([registrationId])
+  @@index([registrationCode])
+}
+
+model PaymentWebhookEvent {
+  id                Int      @id @default(autoincrement())
+  eventId           String   @unique
+  eventType         String
+  razorpayOrderId   String?
+  razorpayPaymentId String?
+  status            String   @default("Processed")
+  payload           String?  @db.Text
+  processedAt       DateTime @default(now())
 }
 
 model AbstractSubmission {

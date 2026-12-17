@@ -1,24 +1,34 @@
-import React, { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams, useLocation, useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
   AlertCircle,
   Download,
-  Building,
   ArrowRight,
   ShieldCheck,
   Search,
-  Sparkles
+  Sparkles,
+  CreditCard,
+  Loader2,
+  RefreshCw,
+  Clock,
+  XCircle
 } from 'lucide-react';
-import { conferenceInfo, registrationCategories, registrationTariffGrid } from '../../data/conferenceData';
+import { registrationCategories, registrationTariffGrid } from '../../data/conferenceData';
 import { InteractiveHoverButton } from '../../components/ui/InteractiveHoverButton';
 import { api } from '../../services/api';
+import { loadRazorpayCheckoutScript } from '../../services/razorpayCheckout';
 import { generateRegistrationReceiptPDF } from '../../services/receiptGenerator';
 import { RegistrationFormData } from '../../types/types';
 
+const PENDING_PAYMENT_STORAGE_KEY = 'tnscon_pending_razorpay_reg';
+
 export const RegistrationPage: React.FC = () => {
   const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const preselectedCategory = searchParams.get('category');
+  const successRegIdParam = searchParams.get('regId');
 
   const [activeTab, setActiveTab] = useState<'register' | 'fees' | 'lookup'>('register');
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
@@ -57,10 +67,23 @@ export const RegistrationPage: React.FC = () => {
     paymentScreenshot: null
   });
 
-  const [screenshotPreview, setScreenshotPreview] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [paymentStage, setPaymentStage] = useState<'idle' | 'creating_order' | 'checkout_open' | 'verifying'>('idle');
+  const [paymentNotice, setPaymentNotice] = useState<{
+    type: 'info' | 'warning' | 'error';
+    title: string;
+    message: string;
+  } | null>(null);
+  const [pendingSession, setPendingSession] = useState<{
+    registrationId: string;
+    orderId: string;
+    fee: number;
+    category: string;
+    paymentStatus: string;
+  } | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [completedRegistration, setCompletedRegistration] = useState<any | null>(null);
+  const paymentLockRef = useRef(false);
 
   // Status Lookup State
   const [lookupQuery, setLookupQuery] = useState('');
@@ -93,58 +116,318 @@ export const RegistrationPage: React.FC = () => {
     }));
   }, [formData.category, formData.speciality, formData.includeWorkshop]);
 
+  // Recover pending or completed registration after browser refresh or direct /registration/success navigation
+  useEffect(() => {
+    const checkRecovery = async () => {
+      const targetId =
+        successRegIdParam ||
+        (() => {
+          try {
+            const raw = sessionStorage.getItem(PENDING_PAYMENT_STORAGE_KEY);
+            return raw ? JSON.parse(raw)?.registrationId : null;
+          } catch {
+            return null;
+          }
+        })();
+
+      if (!targetId) return;
+
+      try {
+        const res = await api.getRazorpayPaymentStatus(targetId);
+        const reg = res.registration;
+        if (!reg) return;
+
+        if (reg.paymentStatus === 'Paid' || reg.registrationStatus === 'Verified') {
+          try {
+            sessionStorage.removeItem(PENDING_PAYMENT_STORAGE_KEY);
+          } catch {}
+          setCompletedRegistration(reg);
+          setCurrentStep(3);
+          setPaymentNotice(null);
+        } else if (location.pathname.endsWith('/success') || successRegIdParam) {
+          setPendingSession({
+            registrationId: reg.registrationId,
+            orderId: reg.razorpayOrderId || '',
+            fee: reg.fee,
+            category: reg.category,
+            paymentStatus: reg.paymentStatus
+          });
+          setCurrentStep(2);
+          setPaymentNotice({
+            type: reg.paymentStatus === 'Failed' ? 'error' : 'warning',
+            title:
+              reg.paymentStatus === 'Verification Pending'
+                ? 'Payment Verification Pending'
+                : reg.paymentStatus === 'Failed'
+                ? 'Previous Payment Attempt Failed'
+                : 'Payment Not Completed Yet',
+            message: `Registration ${reg.registrationId} is saved with status "${reg.paymentStatus}". You can complete or re-verify your payment below.`
+          });
+        } else {
+          try {
+            const raw = sessionStorage.getItem(PENDING_PAYMENT_STORAGE_KEY);
+            if (raw) {
+              const saved = JSON.parse(raw);
+              if (saved?.formData) {
+                setFormData((prev) => ({ ...prev, ...saved.formData }));
+              }
+            }
+          } catch {}
+          setPendingSession({
+            registrationId: reg.registrationId,
+            orderId: reg.razorpayOrderId || '',
+            fee: reg.fee,
+            category: reg.category,
+            paymentStatus: reg.paymentStatus
+          });
+          setCurrentStep(2);
+          setPaymentNotice({
+            type: 'info',
+            title: 'Pending Registration Restored',
+            message: `Your registration (${reg.registrationId}) was preserved after page refresh. Complete your payment below or click "Check Payment Status" if you already paid.`
+          });
+        }
+      } catch {
+        // Ignore stale session entries
+      }
+    };
+
+    checkRecovery();
+  }, [successRegIdParam, location.pathname]);
+
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      if (file.size > 5 * 1024 * 1024) {
-        alert('File size exceeds the 5MB maximum limit.');
-        return;
-      }
-      setFormData(prev => ({ ...prev, paymentScreenshot: file }));
-
-      const reader = new FileReader();
-      reader.onload = () => {
-        setScreenshotPreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
   const handleStep1Next = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
+    setPaymentNotice(null);
     if (!formData.firstName.trim() || !formData.hospital.trim() || !formData.mobile.trim() || !formData.email.trim()) {
       setErrorMessage('Please fill in all mandatory delegate contact and hospital details.');
+      return;
+    }
+    const cleanEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!cleanEmail.test(formData.email.trim())) {
+      setErrorMessage('Please enter a valid email address.');
+      return;
+    }
+    const cleanMobile = formData.mobile.replace(/\D/g, '');
+    if (cleanMobile.length < 10 || cleanMobile.length > 13) {
+      setErrorMessage('Please enter a valid 10-digit mobile number.');
       return;
     }
     setCurrentStep(2);
   };
 
-  const handleFinalSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage('');
+  const handleRazorpayCheckout = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (paymentLockRef.current || isSubmitting) return;
 
-    if (!formData.transactionId.trim()) {
-      setErrorMessage('Please enter your Bank UTR or Transaction Reference number.');
-      return;
-    }
+    setErrorMessage('');
+    setPaymentNotice(null);
+    paymentLockRef.current = true;
+    setIsSubmitting(true);
+    setPaymentStage('creating_order');
 
     try {
-      setIsSubmitting(true);
-      const res = await api.register({
-        ...formData,
-        paymentScreenshotBase64: screenshotPreview || undefined
+      const scriptLoaded = await loadRazorpayCheckoutScript();
+      if (!scriptLoaded || !window.Razorpay) {
+        throw new Error('Unable to load Razorpay Checkout. Please check your internet connection and disable any script blockers.');
+      }
+
+      const orderRes = await api.createRazorpayOrder(formData);
+      const { keyId, order, registration } = orderRes;
+
+      if (!keyId || !order?.id) {
+        throw new Error('Payment gateway returned an incomplete order response.');
+      }
+
+      const pendingInfo = {
+        registrationId: registration.registrationId,
+        orderId: order.id,
+        fee: registration.fee,
+        category: registration.category,
+        paymentStatus: registration.paymentStatus || 'Pending'
+      };
+      setPendingSession(pendingInfo);
+
+      try {
+        sessionStorage.setItem(
+          PENDING_PAYMENT_STORAGE_KEY,
+          JSON.stringify({
+            ...pendingInfo,
+            formData: {
+              ...formData,
+              paymentScreenshot: null
+            }
+          })
+        );
+      } catch {}
+
+      setPaymentStage('checkout_open');
+
+      const fullName = `${formData.title || ''} ${formData.firstName} ${formData.lastName || ''}`.trim();
+      const rzp = new window.Razorpay({
+        key: keyId,
+        amount: order.amount,
+        currency: order.currency || 'INR',
+        name: 'TNSCON 2027',
+        description: `${formData.category} Registration${formData.includeWorkshop ? ' + Workshop' : ''} (${registration.registrationId})`,
+        image: `${window.location.origin}/assets/images/tnscon_logo.png`,
+        order_id: order.id,
+        prefill: {
+          name: fullName,
+          email: formData.email.trim(),
+          contact: formData.mobile.trim()
+        },
+        notes: {
+          registrationId: registration.registrationId,
+          category: formData.category,
+          speciality: formData.speciality || 'Neurosurgery'
+        },
+        theme: {
+          color: '#003399'
+        },
+        modal: {
+          escape: true,
+          confirm_close: true,
+          ondismiss: async () => {
+            try {
+              await api.markRazorpayPaymentStatus({
+                registrationId: registration.registrationId,
+                razorpayOrderId: order.id,
+                status: 'Cancelled',
+                reason: 'Delegate closed Razorpay checkout window.'
+              });
+            } catch {}
+
+            setPendingSession((prev) =>
+              prev ? { ...prev, paymentStatus: 'Cancelled' } : prev
+            );
+            setPaymentNotice({
+              type: 'warning',
+              title: 'Payment Window Closed',
+              message: `Your registration (${registration.registrationId}) is saved as Pending Payment. Click "Pay via Razorpay" whenever you are ready to complete your payment.`
+            });
+            setPaymentStage('idle');
+            setIsSubmitting(false);
+            paymentLockRef.current = false;
+          }
+        },
+        handler: async (response) => {
+          setPaymentStage('verifying');
+          setErrorMessage('');
+          try {
+            const verifyRes = await api.verifyRazorpayPayment({
+              registrationId: registration.registrationId,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature
+            });
+
+            if (verifyRes.status === 'Paid') {
+              try {
+                sessionStorage.removeItem(PENDING_PAYMENT_STORAGE_KEY);
+              } catch {}
+              setPendingSession(null);
+              setCompletedRegistration(verifyRes.registration);
+              setCurrentStep(3);
+              navigate(`/registration/success?regId=${encodeURIComponent(verifyRes.registration.registrationId)}`, {
+                replace: true
+              });
+            } else {
+              setPendingSession((prev) =>
+                prev ? { ...prev, paymentStatus: verifyRes.status || 'Verification Pending' } : prev
+              );
+              setPaymentNotice({
+                type: 'info',
+                title: 'Payment Verification Pending',
+                message: `Your payment was authorized and is awaiting final confirmation from Razorpay for registration ${registration.registrationId}. Click "Check Payment Status" in a few moments.`
+              });
+            }
+          } catch (verifyErr: any) {
+            setErrorMessage(
+              verifyErr.message ||
+                'Payment verification failed. If money was debited, click "Check Payment Status" to reconcile.'
+            );
+          } finally {
+            setPaymentStage('idle');
+            setIsSubmitting(false);
+            paymentLockRef.current = false;
+          }
+        }
       });
 
-      setCompletedRegistration(res.registration);
-      setCurrentStep(3);
+      rzp.on('payment.failed', async (failedResp) => {
+        const reason =
+          failedResp?.error?.description ||
+          failedResp?.error?.reason ||
+          'Payment failed at Razorpay gateway.';
+        const failedPaymentId = failedResp?.error?.metadata?.payment_id;
+        try {
+          await api.markRazorpayPaymentStatus({
+            registrationId: registration.registrationId,
+            razorpayOrderId: order.id,
+            razorpayPaymentId: failedPaymentId,
+            status: 'Failed',
+            reason
+          });
+        } catch {}
+
+        setPendingSession((prev) =>
+          prev ? { ...prev, paymentStatus: 'Failed' } : prev
+        );
+        setPaymentNotice({
+          type: 'error',
+          title: 'Payment Failed',
+          message: `${reason} Your registration (${registration.registrationId}) is preserved — you can retry payment below.`
+        });
+        setPaymentStage('idle');
+        setIsSubmitting(false);
+        paymentLockRef.current = false;
+      });
+
+      rzp.open();
     } catch (err: any) {
-      setErrorMessage(err.message || 'Registration submission failed. Please try again.');
+      setErrorMessage(err.message || 'Unable to initiate Razorpay payment. Please try again.');
+      setPaymentStage('idle');
+      setIsSubmitting(false);
+      paymentLockRef.current = false;
+    }
+  };
+
+  const handleCheckPendingStatus = async () => {
+    const targetId = pendingSession?.registrationId || pendingSession?.orderId;
+    if (!targetId) return;
+    setErrorMessage('');
+    try {
+      setIsSubmitting(true);
+      const res = await api.getRazorpayPaymentStatus(targetId);
+      const reg = res.registration;
+      if (reg && (reg.paymentStatus === 'Paid' || reg.registrationStatus === 'Verified')) {
+        try {
+          sessionStorage.removeItem(PENDING_PAYMENT_STORAGE_KEY);
+        } catch {}
+        setPendingSession(null);
+        setCompletedRegistration(reg);
+        setCurrentStep(3);
+        navigate(`/registration/success?regId=${encodeURIComponent(reg.registrationId)}`, {
+          replace: true
+        });
+      } else if (reg) {
+        setPendingSession((prev) =>
+          prev ? { ...prev, paymentStatus: reg.paymentStatus } : prev
+        );
+        setPaymentNotice({
+          type: reg.paymentStatus === 'Failed' ? 'error' : 'info',
+          title: `Current Status: ${reg.paymentStatus}`,
+          message: `Registration ${reg.registrationId} has not been marked Paid yet. You can retry payment anytime using the button below.`
+        });
+      }
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Could not refresh payment status.');
     } finally {
       setIsSubmitting(false);
     }
@@ -156,9 +439,24 @@ export const RegistrationPage: React.FC = () => {
         registrationId: completedRegistration.registrationId,
         formData: {
           ...formData,
-          fee: completedRegistration.fee
+          firstName: formData.firstName || completedRegistration.name || 'Delegate',
+          hospital: formData.hospital || completedRegistration.hospital || '',
+          mobile: formData.mobile || completedRegistration.mobile || '',
+          email: formData.email || completedRegistration.email || '',
+          category: completedRegistration.category || formData.category,
+          speciality: completedRegistration.speciality || formData.speciality,
+          baseFee: completedRegistration.baseFee ?? formData.baseFee,
+          workshopFee: completedRegistration.workshopFee ?? formData.workshopFee,
+          gstFee: completedRegistration.gstFee ?? formData.gstFee,
+          fee: completedRegistration.fee ?? formData.fee,
+          transactionId: completedRegistration.razorpayPaymentId || completedRegistration.transactionId || ''
         },
-        submittedAt: completedRegistration.createdAt
+        submittedAt: completedRegistration.paidAt || completedRegistration.createdAt,
+        paymentStatus: completedRegistration.paymentStatus,
+        razorpayOrderId: completedRegistration.razorpayOrderId,
+        razorpayPaymentId: completedRegistration.razorpayPaymentId,
+        paymentMethod: completedRegistration.paymentMethod,
+        paidAt: completedRegistration.paidAt
       });
     }
   };
@@ -640,7 +938,7 @@ export const RegistrationPage: React.FC = () => {
                       type="submit"
                       className="w-full py-3.5 rounded-xl bg-[#003399] hover:bg-[#002266] text-white font-bold text-sm shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      <span>Proceed to Payment & Bank Particulars</span>
+                      <span>Proceed to Online Payment (Razorpay)</span>
                       <ArrowRight className="w-4 h-4 text-[#FFCC00]" />
                     </button>
                   </div>
@@ -648,9 +946,9 @@ export const RegistrationPage: React.FC = () => {
                 </form>
               )}
 
-              {/* STEP 2: PAYMENT & PROOF UPLOAD */}
+              {/* STEP 2: RAZORPAY ONLINE CHECKOUT */}
               {currentStep === 2 && (
-                <form onSubmit={handleFinalSubmit} className="space-y-6">
+                <form onSubmit={handleRazorpayCheckout} className="space-y-6">
                   
                   {/* Summary Bar with Exact Figure & 18% GST Breakdown */}
                   <div className="p-5 rounded-2xl bg-[#EBF1FA] border-2 border-[#003399]/30 space-y-4">
@@ -675,7 +973,7 @@ export const RegistrationPage: React.FC = () => {
                       </div>
                       <div className="text-left sm:text-right">
                         <span className="text-[11px] uppercase tracking-wider font-bold text-[#556070] block">
-                          Exact Net Remittance Required:
+                          Exact Net Payable:
                         </span>
                         <strong className="font-manrope text-2xl text-[#003399] font-extrabold">
                           ₹{formData.fee.toLocaleString('en-IN')}/-
@@ -715,109 +1013,85 @@ export const RegistrationPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Payment Methods: Dynamic UPI QR & Society Bank Accounts */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    {/* Dynamic UPI QR Code Box */}
-                    <div className="p-4 rounded-xl bg-[#FFFDF9] border border-[#E5DCCB] text-center flex flex-col items-center justify-between shadow-xs">
-                      <span className="text-[10px] uppercase font-bold text-[#D49B00] tracking-wider block mb-1">
-                        Instant UPI Payment
-                      </span>
-                      <p className="text-[11px] text-[#556070] mb-2">
-                        Scan with GPay, PhonePe, Paytm, or BHIM
-                      </p>
-                      <div className="p-2 bg-white rounded-lg border border-[#E5DCCB] inline-block shadow-inner">
-                        <img
-                          src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
-                            `upi://pay?pa=${conferenceInfo.bankDetails.upiId}&pn=Telangana%20Neurosciences%20Society&am=${formData.fee}&cu=INR&tn=TNSCON2027_${formData.category.replace(/\s+/g,'')}`
-                          )}`}
-                          alt="TNSCON 2027 UPI QR Code"
-                          className="w-32 h-32 object-contain"
-                        />
-                      </div>
-                      <div className="mt-2 text-center">
-                        <span className="text-[11px] font-bold text-[#003399] block font-manrope">
-                          Exact Amount: ₹{formData.fee.toLocaleString('en-IN')}/-
-                        </span>
-                        <span className="text-[10px] text-[#556070] block">
-                          UPI ID: {conferenceInfo.bankDetails.upiId}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Official Society Bank Account Details */}
-                    <div className="md:col-span-2 p-5 rounded-xl bg-[#FAF5ED] border border-[#E5DCCB] space-y-3">
-                      <div className="flex items-center gap-2 border-b border-[#E5DCCB] pb-2.5">
-                        <Building className="w-5 h-5 text-[#003399]" />
-                        <h4 className="font-bold text-sm text-[#182230]">
-                          Official Society Bank Account (NEFT / RTGS / IMPS)
-                        </h4>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {/* Pending / Cancelled / Failed Notice Banner */}
+                  {paymentNotice && (
+                    <div
+                      className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                        paymentNotice.type === 'error'
+                          ? 'bg-red-50 border-red-200 text-red-800'
+                          : paymentNotice.type === 'warning'
+                          ? 'bg-amber-50 border-amber-200 text-amber-900'
+                          : 'bg-[#EBF1FA] border-[#003399]/30 text-[#003399]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        {paymentNotice.type === 'error' ? (
+                          <XCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                        ) : (
+                          <Clock className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                        )}
                         <div>
-                          <span className="text-[#556070] block text-[11px]">Account Name:</span>
-                          <strong className="text-[#182230]">{conferenceInfo.bankDetails.accountName}</strong>
-                        </div>
-                        <div>
-                          <span className="text-[#556070] block text-[11px]">Bank Name:</span>
-                          <strong className="text-[#182230]">{conferenceInfo.bankDetails.bankName}</strong>
-                        </div>
-                        <div>
-                          <span className="text-[#556070] block text-[11px]">Account Number:</span>
-                          <strong className="text-[#003399] font-manrope font-bold text-sm">{conferenceInfo.bankDetails.accountNumber}</strong>
-                        </div>
-                        <div>
-                          <span className="text-[#556070] block text-[11px]">IFSC Code:</span>
-                          <strong className="text-[#003399] font-manrope font-bold text-sm">{conferenceInfo.bankDetails.ifscCode}</strong>
-                        </div>
-                        <div>
-                          <span className="text-[#556070] block text-[11px]">Branch:</span>
-                          <strong className="text-[#182230]">{conferenceInfo.bankDetails.branch}</strong>
-                        </div>
-                        <div>
-                          <span className="text-[#556070] block text-[11px]">Remit Exact Amount:</span>
-                          <strong className="text-[#D49B00] font-manrope font-extrabold text-sm">₹{formData.fee.toLocaleString('en-IN')}/-</strong>
+                          <strong className="block font-bold">{paymentNotice.title}</strong>
+                          <span className="block mt-0.5 leading-relaxed">{paymentNotice.message}</span>
                         </div>
                       </div>
-                    </div>
-                  </div>
-
-                  {/* Transaction ID & Screenshot Upload */}
-                  <div className="space-y-4 pt-2">
-                    <div>
-                      <label className="block text-xs uppercase font-bold tracking-wider text-[#182230] mb-1">
-                        Bank Transaction / UTR / Reference Number *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        name="transactionId"
-                        value={formData.transactionId}
-                        onChange={handleInputChange}
-                        placeholder="e.g. UTR1234567890 or UPI Ref ID"
-                        className="w-full p-3 rounded-lg border border-[#E5DCCB] text-xs font-manrope font-semibold focus:outline-none focus:ring-2 focus:ring-[#003399]/20 focus:border-[#003399] bg-[#FAF5ED] text-[#182230] transition-all"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs uppercase font-bold tracking-wider text-[#182230] mb-1">
-                        Upload Payment Screenshot / Counterfoil *
-                      </label>
-                      <input
-                        type="file"
-                        accept="image/png, image/jpeg, image/jpg, application/pdf"
-                        onChange={handleFileChange}
-                        className="text-xs text-[#556070] file:mr-3 file:py-2 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#003399] file:text-white hover:file:bg-[#002266]"
-                      />
-                      <p className="text-[10px] text-[#556070] mt-1">
-                        Accepted formats: JPG, PNG, PDF. Maximum file size: 5MB.
-                      </p>
-
-                      {screenshotPreview && (
-                        <div className="mt-3 p-2 bg-[#FAF5ED] rounded border border-[#E5DCCB] inline-block">
-                          <img src={screenshotPreview} alt="Screenshot Preview" className="h-28 object-contain rounded" />
-                        </div>
+                      {pendingSession && (
+                        <button
+                          type="button"
+                          onClick={handleCheckPendingStatus}
+                          disabled={isSubmitting}
+                          className="px-3 py-2 rounded-lg bg-white border border-current font-bold text-[11px] flex items-center gap-1.5 flex-shrink-0 hover:opacity-90 cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isSubmitting ? 'animate-spin' : ''}`} />
+                          <span>Check Payment Status</span>
+                        </button>
                       )}
+                    </div>
+                  )}
+
+                  {/* Razorpay Checkout Details Card */}
+                  <div className="p-5 sm:p-6 rounded-2xl bg-[#FAF5ED] border border-[#E5DCCB] space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5DCCB] pb-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-10 h-10 rounded-xl bg-[#003399] text-[#FFCC00] flex items-center justify-center flex-shrink-0">
+                          <CreditCard className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h4 className="font-bold text-sm text-[#182230]">
+                            Secure Online Payment via Razorpay
+                          </h4>
+                          <p className="text-[11px] text-[#556070]">
+                            Supports UPI (GPay, PhonePe, Paytm), Credit &amp; Debit Cards, Netbanking, and Wallets
+                          </p>
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-bold self-start sm:self-center">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        256-bit Encrypted
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="bg-[#FFFDF9] p-3.5 rounded-xl border border-[#E5DCCB]">
+                        <span className="text-[#556070] block text-[11px]">Delegate</span>
+                        <strong className="text-[#182230]">
+                          {formData.title} {formData.firstName} {formData.lastName}
+                        </strong>
+                        <span className="block text-[11px] text-[#556070] mt-0.5">
+                          {formData.email} • {formData.mobile}
+                        </span>
+                      </div>
+                      <div className="bg-[#FFFDF9] p-3.5 rounded-xl border border-[#E5DCCB]">
+                        <span className="text-[#556070] block text-[11px]">Order Verification</span>
+                        <strong className="text-[#003399]">
+                          Instant Digital Receipt &amp; Confirmation
+                        </strong>
+                        <span className="block text-[11px] text-[#556070] mt-0.5">
+                          {pendingSession
+                            ? `Saved Registration ID: ${pendingSession.registrationId} (${pendingSession.paymentStatus})`
+                            : 'Registration ID generated before checkout opens'}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -828,28 +1102,51 @@ export const RegistrationPage: React.FC = () => {
                     </div>
                   )}
 
-                  <div className="flex gap-4 pt-4 border-t border-[#E5DCCB]">
+                  <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-[#E5DCCB]">
                     <button
                       type="button"
-                      onClick={() => setCurrentStep(1)}
-                      className="py-3 px-5 rounded-xl border border-[#E5DCCB] text-[#556070] text-xs font-semibold hover:bg-[#FAF5ED]"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        setErrorMessage('');
+                        setCurrentStep(1);
+                      }}
+                      className="py-3 px-5 rounded-xl border border-[#E5DCCB] text-[#556070] text-xs font-semibold hover:bg-[#FAF5ED] disabled:opacity-50 cursor-pointer"
                     >
                       Back to Step 1
                     </button>
                     <button
                       type="submit"
                       disabled={isSubmitting}
-                      className="flex-1 py-3.5 rounded-xl bg-[#003399] hover:bg-[#002266] text-white font-bold text-sm shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                      className="flex-1 py-3.5 px-6 rounded-xl bg-[#003399] hover:bg-[#002266] disabled:bg-[#003399]/60 text-white font-bold text-sm shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                     >
-                      <ShieldCheck className="w-4 h-4 text-[#FFCC00]" />
-                      <span>{isSubmitting ? 'Verifying & Generating ID...' : 'Submit Registration & Generate Receipt'}</span>
+                      {isSubmitting ? (
+                        <>
+                          <Loader2 className="w-4 h-4 text-[#FFCC00] animate-spin" />
+                          <span>
+                            {paymentStage === 'creating_order'
+                              ? 'Preparing Secure Order...'
+                              : paymentStage === 'checkout_open'
+                              ? 'Awaiting Razorpay Checkout...'
+                              : 'Verifying Payment with Razorpay...'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <ShieldCheck className="w-4 h-4 text-[#FFCC00]" />
+                          <span>
+                            {pendingSession
+                              ? `Retry Payment ₹${formData.fee.toLocaleString('en-IN')}/- via Razorpay`
+                              : `Pay ₹${formData.fee.toLocaleString('en-IN')}/- via Razorpay`}
+                          </span>
+                        </>
+                      )}
                     </button>
                   </div>
 
                 </form>
               )}
 
-              {/* STEP 3: SUCCESS & RECEIPT DOWNLOAD */}
+              {/* STEP 3: PAYMENT SUCCESS & RECEIPT DOWNLOAD */}
               {currentStep === 3 && completedRegistration && (
                 <div className="text-center py-8 space-y-6">
                   <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto ring-8 ring-emerald-50">
@@ -857,14 +1154,15 @@ export const RegistrationPage: React.FC = () => {
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-xs font-bold text-[#D49B00] uppercase tracking-wider">
-                      Registration Received
+                    <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider">
+                      Payment Verified &amp; Confirmed
                     </span>
                     <h2 className="font-serif text-3xl font-bold text-[#003399]">
                       Welcome to TNSCON 2027!
                     </h2>
                     <p className="text-xs text-[#556070] max-w-md mx-auto">
-                      Your provisional registration has been logged in the Telangana Neurosciences Society secretariat roster.
+                      Your registration and payment have been verified. A confirmation email with your receipt details has been sent to{' '}
+                      <strong>{completedRegistration.email || formData.email || 'your registered email'}</strong>.
                     </p>
                   </div>
 
@@ -885,30 +1183,48 @@ export const RegistrationPage: React.FC = () => {
                     </div>
 
                     <div className="flex items-center justify-between border-b border-[#E5DCCB] pb-2">
-                      <span className="text-xs text-[#556070]">Category & Speciality:</span>
+                      <span className="text-xs text-[#556070]">Category &amp; Speciality:</span>
                       <span className="text-xs font-semibold text-[#003399]">
-                        {completedRegistration.category} ({formData.speciality})
+                        {completedRegistration.category} ({completedRegistration.speciality || formData.speciality})
                       </span>
                     </div>
 
-                    {formData.speciality === 'Neurology' && (
+                    {(completedRegistration.speciality || formData.speciality) === 'Neurology' && (
                       <div className="flex items-center justify-between border-b border-[#E5DCCB] pb-2">
                         <span className="text-xs text-[#556070]">Neurology CME (12 March):</span>
-                        <span className={`text-xs font-bold ${formData.attendNeurologyCme === 'No' ? 'text-rose-600' : 'text-emerald-700'}`}>
-                          {formData.attendNeurologyCme === 'No' ? 'No (Not Attending)' : 'Yes (Attending)'}
+                        <span className={`text-xs font-bold ${(completedRegistration.attendNeurologyCme || formData.attendNeurologyCme) === 'No' ? 'text-rose-600' : 'text-emerald-700'}`}>
+                          {(completedRegistration.attendNeurologyCme || formData.attendNeurologyCme) === 'No' ? 'No (Not Attending)' : 'Yes (Attending)'}
                         </span>
                       </div>
                     )}
 
                     <div className="flex items-center justify-between border-b border-[#E5DCCB] pb-2">
-                      <span className="text-xs text-[#556070]">UTR Reference:</span>
+                      <span className="text-xs text-[#556070]">Payment Reference:</span>
                       <span className="text-xs font-manrope font-semibold text-[#182230]">
-                        {completedRegistration.transactionId}
+                        {completedRegistration.razorpayPaymentId || completedRegistration.transactionId}
                       </span>
                     </div>
 
+                    {completedRegistration.razorpayOrderId && (
+                      <div className="flex items-center justify-between border-b border-[#E5DCCB] pb-2">
+                        <span className="text-xs text-[#556070]">Razorpay Order ID:</span>
+                        <span className="text-xs font-manrope text-[#182230]">
+                          {completedRegistration.razorpayOrderId}
+                        </span>
+                      </div>
+                    )}
+
+                    {completedRegistration.paymentMethod && (
+                      <div className="flex items-center justify-between border-b border-[#E5DCCB] pb-2">
+                        <span className="text-xs text-[#556070]">Payment Method:</span>
+                        <span className="text-xs font-semibold uppercase text-[#182230]">
+                          {completedRegistration.paymentMethod}
+                        </span>
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between border-b border-[#E5DCCB] pb-2">
-                      <span className="text-xs text-[#556070]">Exact Amount Remitted:</span>
+                      <span className="text-xs text-[#556070]">Amount Paid:</span>
                       <span className="text-xs font-manrope font-extrabold text-[#003399]">
                         ₹{(completedRegistration.fee || formData.fee).toLocaleString('en-IN')}/- (incl. 18% GST)
                       </span>
@@ -916,8 +1232,12 @@ export const RegistrationPage: React.FC = () => {
 
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-[#556070]">Payment Status:</span>
-                      <span className="text-xs font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded">
-                        Pending Verification
+                      <span className={`text-xs font-bold px-2.5 py-0.5 rounded ${
+                        completedRegistration.paymentStatus === 'Paid' || completedRegistration.paymentStatus === 'Verified'
+                          ? 'text-emerald-800 bg-emerald-100'
+                          : 'text-amber-700 bg-amber-100'
+                      }`}>
+                        {completedRegistration.paymentStatus === 'Paid' ? 'PAID' : completedRegistration.paymentStatus}
                       </span>
                     </div>
                   </div>
@@ -929,13 +1249,19 @@ export const RegistrationPage: React.FC = () => {
                       className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#003399] hover:bg-[#002266] text-white font-bold text-xs shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-all"
                     >
                       <Download className="w-4 h-4 text-[#FFCC00]" />
-                      <span>Download Official Acknowledgement Receipt (PDF)</span>
+                      <span>Download Official Payment Receipt (PDF)</span>
                     </button>
 
                     <button
                       onClick={() => {
+                        try {
+                          sessionStorage.removeItem(PENDING_PAYMENT_STORAGE_KEY);
+                        } catch {}
                         setCurrentStep(1);
                         setCompletedRegistration(null);
+                        setPendingSession(null);
+                        setPaymentNotice(null);
+                        navigate('/registration', { replace: true });
                         setFormData({
                           title: 'Dr.',
                           firstName: '',
@@ -954,12 +1280,17 @@ export const RegistrationPage: React.FC = () => {
                           category: registrationCategories[0].name,
                           speciality: 'Neurosurgery',
                           attendNeurologyCme: 'Yes',
-                          fee: registrationCategories[0].fee,
+                          fee: registrationCategories[0].fee + Math.round(registrationCategories[0].fee * 0.18),
+                          baseFee: registrationCategories[0].fee,
+                          workshopFee: 0,
+                          subtotalFee: registrationCategories[0].fee,
+                          gstFee: Math.round(registrationCategories[0].fee * 0.18),
+                          includeWorkshop: false,
                           transactionId: '',
                           paymentScreenshot: null
                         });
                       }}
-                      className="w-full sm:w-auto px-5 py-3.5 rounded-xl border border-[#E5DCCB] text-[#182230] font-semibold text-xs hover:bg-[#FAF5ED]"
+                      className="w-full sm:w-auto px-5 py-3.5 rounded-xl border border-[#E5DCCB] text-[#182230] font-semibold text-xs hover:bg-[#FAF5ED] cursor-pointer"
                     >
                       Register Another Delegate
                     </button>
@@ -1180,7 +1511,17 @@ export const RegistrationPage: React.FC = () => {
                     <p><strong>Name:</strong> {lookupResult.name}</p>
                     <p><strong>Category:</strong> {lookupResult.category}</p>
                     <p><strong>Hospital / College:</strong> {lookupResult.hospital}</p>
-                    <p><strong>Payment Reference (UTR):</strong> {lookupResult.transactionId}</p>
+                    <p>
+                      <strong>Payment Status:</strong>{' '}
+                      <span className="font-bold text-[#003399]">{lookupResult.paymentStatus}</span>
+                    </p>
+                    <p>
+                      <strong>Payment Reference:</strong>{' '}
+                      {lookupResult.razorpayPaymentId || lookupResult.transactionId || 'Pending'}
+                    </p>
+                    {lookupResult.razorpayOrderId && (
+                      <p><strong>Razorpay Order ID:</strong> {lookupResult.razorpayOrderId}</p>
+                    )}
                     {lookupResult.verifiedAt && (
                       <p className="text-emerald-700 font-semibold">
                         ✓ Verified on {new Date(lookupResult.verifiedAt).toLocaleDateString()}

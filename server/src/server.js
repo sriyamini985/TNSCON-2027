@@ -20,8 +20,20 @@ import {
 import {
   sendRegistrationSubmittedEmail,
   sendRegistrationApprovedEmail,
+  sendRazorpayPaymentSuccessEmail,
   sendAbstractSubmittedEmail
 } from './services/emailService.js';
+import {
+  getRazorpayConfig
+} from './services/razorpayService.js';
+import {
+  PaymentError,
+  getAndReconcilePaymentStatus,
+  initiateRazorpayRegistration,
+  processRazorpayWebhook,
+  recordClientPaymentInterruption,
+  verifyRazorpayPayment
+} from './services/paymentService.js';
 import {
   exportToCSV,
   exportToExcel,
@@ -62,6 +74,35 @@ app.use(cors({
   },
   credentials: true
 }));
+
+// Razorpay Webhook MUST receive the raw unparsed request Buffer BEFORE express.json()
+app.post(
+  '/api/payments/razorpay/webhook',
+  express.raw({ type: 'application/json', limit: '2mb' }),
+  async (req, res) => {
+    try {
+      const signature = req.headers['x-razorpay-signature'];
+      const eventIdHeader = req.headers['x-razorpay-event-id'];
+
+      const result = await processRazorpayWebhook({
+        rawBody: req.body,
+        signature,
+        eventIdHeader
+      });
+
+      return res.status(200).json(result);
+    } catch (error) {
+      const statusCode = error instanceof PaymentError ? error.statusCode : 400;
+      console.error('[RAZORPAY WEBHOOK ERROR]:', error.message);
+      return res.status(statusCode).json({
+        success: false,
+        error: error.message || 'Webhook processing failed.',
+        code: error.code || 'WEBHOOK_ERROR'
+      });
+    }
+  }
+);
+
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -103,8 +144,11 @@ const authenticateAdmin = (req, res, next) => {
     return res.status(401).json({ error: 'Access token missing' });
   }
 
-  // Gracefully support mock / fallback admin tokens in development
-  if (token === 'mock_jwt_token_tnscon2027' || (typeof token === 'string' && token.startsWith('mock_'))) {
+  // Gracefully support mock / fallback admin tokens in non-production development only
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    (token === 'mock_jwt_token_tnscon2027' || (typeof token === 'string' && token.startsWith('mock_')))
+  ) {
     req.admin = { username: 'tnscon', role: 'SuperAdmin' };
     return next();
   }
@@ -154,7 +198,105 @@ const seedDefaultAdmin = async () => {
 };
 
 // -------------------------------------------------------------
-// PUBLIC REGISTRATION ENDPOINTS (ASSTCON Pattern)
+// RAZORPAY ONLINE PAYMENT & REGISTRATION ENDPOINTS
+// -------------------------------------------------------------
+
+// Public client configuration (never exposes RAZORPAY_KEY_SECRET)
+app.get('/api/payments/razorpay/config', (req, res) => {
+  const cfg = getRazorpayConfig();
+  return res.json({
+    success: true,
+    configured: Boolean(cfg.keyId && cfg.keySecret),
+    keyId: cfg.keyId || null,
+    mode: cfg.mode,
+    currency: 'INR'
+  });
+});
+
+// Create / resume pending registration & generate server-side Razorpay order
+app.post(['/api/payments/razorpay/create-order', '/api/registrations/initiate'], async (req, res) => {
+  try {
+    const result = await initiateRazorpayRegistration(req.body);
+    return res.status(201).json({
+      success: true,
+      keyId: result.keyId,
+      mode: result.mode,
+      order: result.order,
+      tariff: result.tariff,
+      registration: result.registration
+    });
+  } catch (error) {
+    const statusCode = error instanceof PaymentError ? error.statusCode : 500;
+    console.error('[RAZORPAY ORDER ERROR]:', error.message);
+    return res.status(statusCode).json({
+      success: false,
+      error: error.message || 'Unable to initiate Razorpay payment order.',
+      code: error.code || 'ORDER_ERROR'
+    });
+  }
+});
+
+// Verify Razorpay checkout signature + confirm payment status with Razorpay API
+app.post('/api/payments/razorpay/verify', async (req, res) => {
+  try {
+    const result = await verifyRazorpayPayment(req.body);
+    return res.json({
+      success: true,
+      status: result.status,
+      alreadyVerified: result.alreadyVerified,
+      emailSent: result.emailSent,
+      registration: result.registration
+    });
+  } catch (error) {
+    const statusCode = error instanceof PaymentError ? error.statusCode : 500;
+    console.error('[RAZORPAY VERIFY ERROR]:', error.message);
+    return res.status(statusCode).json({
+      success: false,
+      error: error.message || 'Payment verification failed.',
+      code: error.code || 'VERIFY_ERROR'
+    });
+  }
+});
+
+// Record checkout cancellation or failure (never allowed to mark PAID)
+app.post('/api/payments/razorpay/mark-status', async (req, res) => {
+  try {
+    const result = await recordClientPaymentInterruption(req.body);
+    return res.json({
+      success: true,
+      status: result.status,
+      registration: result.registration
+    });
+  } catch (error) {
+    const statusCode = error instanceof PaymentError ? error.statusCode : 400;
+    return res.status(statusCode).json({
+      success: false,
+      error: error.message || 'Unable to record payment status.',
+      code: error.code || 'STATUS_ERROR'
+    });
+  }
+});
+
+// Check & reconcile Razorpay registration status (handles browser refresh / delayed webhook)
+app.get('/api/payments/razorpay/status/:identifier', async (req, res) => {
+  try {
+    const registration = await getAndReconcilePaymentStatus(req.params.identifier);
+    return res.json({
+      success: true,
+      registration
+    });
+  } catch (error) {
+    const statusCode = error instanceof PaymentError ? error.statusCode : 500;
+    return res.status(statusCode).json({
+      success: false,
+      error: error.message || 'Failed to check payment status.',
+      code: error.code || 'STATUS_LOOKUP_ERROR'
+    });
+  }
+});
+
+// -------------------------------------------------------------
+// PUBLIC REGISTRATION ENDPOINTS (Manual UTR Fallback & Status Lookup)
 // -------------------------------------------------------------
 
 app.post('/api/registrations', upload.single('paymentScreenshot'), async (req, res) => {
@@ -271,39 +413,18 @@ app.post('/api/registrations', upload.single('paymentScreenshot'), async (req, r
   }
 });
 
-// Check Registration Status
+// Check Registration Status (with automatic Razorpay reconciliation if still pending)
 app.get('/api/registrations/status/:query', async (req, res) => {
   try {
-    const query = req.params.query.trim();
-    const reg = await prisma.registration.findFirst({
-      where: {
-        OR: [
-          { registrationId: query },
-          { email: query.toLowerCase() },
-          { mobile: query }
-        ]
-      }
-    });
-
-    if (!reg) {
-      return res.status(404).json({ error: 'No registration found matching the provided identifier.' });
-    }
-
+    const registration = await getAndReconcilePaymentStatus(req.params.query);
     return res.json({
       success: true,
-      registration: {
-        registrationId: reg.registrationId,
-        name: `${reg.title || ''} ${reg.firstName} ${reg.lastName || ''}`.trim(),
-        category: reg.category,
-        hospital: reg.hospital,
-        paymentStatus: reg.paymentStatus,
-        registrationStatus: reg.registrationStatus,
-        transactionId: reg.transactionId,
-        createdAt: reg.createdAt,
-        verifiedAt: reg.verifiedAt
-      }
+      registration
     });
   } catch (error) {
+    if (error instanceof PaymentError && error.statusCode === 404) {
+      return res.status(404).json({ error: 'No registration found matching the provided identifier.' });
+    }
     console.error('Lookup error:', error);
     return res.status(500).json({ error: 'Failed to look up registration status.' });
   }
@@ -558,12 +679,17 @@ app.get('/api/admin/stats', authenticateAdmin, async (req, res) => {
   try {
     const [totalRegs, pendingRegs, verifiedRegs, rejectedRegs, totalAbstracts, regsGroupByCategory] = await Promise.all([
       prisma.registration.count(),
-      prisma.registration.count({ where: { registrationStatus: 'Pending Verification' } }),
+      prisma.registration.count({
+        where: {
+          registrationStatus: { in: ['Pending Verification', 'Pending Payment'] }
+        }
+      }),
       prisma.registration.count({ where: { registrationStatus: 'Verified' } }),
       prisma.registration.count({ where: { registrationStatus: 'Rejected' } }),
       prisma.abstractSubmission.count(),
       prisma.registration.groupBy({
         by: ['category'],
+        where: { registrationStatus: 'Verified' },
         _count: { id: true },
         _sum: { fee: true }
       })
@@ -617,7 +743,9 @@ app.get('/api/admin/registrations', authenticateAdmin, async (req, res) => {
         { email: { contains: search } },
         { mobile: { contains: search } },
         { hospital: { contains: search } },
-        { transactionId: { contains: search } }
+        { transactionId: { contains: search } },
+        { razorpayOrderId: { contains: search } },
+        { razorpayPaymentId: { contains: search } }
       ];
     }
 
@@ -625,6 +753,12 @@ app.get('/api/admin/registrations', authenticateAdmin, async (req, res) => {
     const [registrations, total] = await Promise.all([
       prisma.registration.findMany({
         where,
+        include: {
+          payments: {
+            orderBy: { createdAt: 'desc' },
+            take: 3
+          }
+        },
         orderBy: { createdAt: 'desc' },
         skip,
         take: parseInt(limit, 10)
@@ -746,7 +880,10 @@ app.post('/api/admin/registrations/:id/send-verification-email', authenticateAdm
       return res.status(400).json({ error: 'Delegate registration or email not found.' });
     }
 
-    const emailResult = await sendRegistrationApprovedEmail(registration);
+    const emailResult =
+      registration.paymentGateway === 'RAZORPAY' && registration.paymentStatus === 'Paid'
+        ? await sendRazorpayPaymentSuccessEmail(registration)
+        : await sendRegistrationApprovedEmail(registration);
     const emailSent = Boolean(emailResult && emailResult.success);
 
     return res.json({
@@ -999,8 +1136,15 @@ app.use((err, req, res, next) => {
   next();
 });
 
-// Start Server
-app.listen(PORT, async () => {
-  console.log(`[TNSCON 2027 API] Server running on port ${PORT}`);
-  await seedDefaultAdmin();
-});
+// Start Server when executed directly
+if (process.env.DISABLE_AUTO_LISTEN !== 'true') {
+  app.listen(PORT, async () => {
+    const rzpCfg = getRazorpayConfig();
+    console.log(`[TNSCON 2027 API] Server running on port ${PORT}`);
+    console.log(`[RAZORPAY] Gateway mode: ${rzpCfg.mode.toUpperCase()} | Configured: ${Boolean(rzpCfg.keyId && rzpCfg.keySecret)}`);
+    await seedDefaultAdmin();
+  });
+}
+
+export { app };
+export default app;

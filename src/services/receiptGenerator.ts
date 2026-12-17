@@ -5,7 +5,16 @@ export const generateRegistrationReceiptPDF = (data: {
   registrationId: string;
   formData: RegistrationFormData;
   submittedAt?: string;
+  paymentStatus?: string;
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
+  paymentMethod?: string | null;
+  paidAt?: string | null;
 }) => {
+  const isPaid =
+    data.paymentStatus === 'Paid' ||
+    data.paymentStatus === 'Captured' ||
+    data.paymentStatus === 'Verified';
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -46,7 +55,7 @@ export const generateRegistrationReceiptPDF = (data: {
   doc.setTextColor(...logoBlue);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
-  doc.text('PROVISIONAL RECEIPT', 142, 21);
+  doc.text(isPaid ? 'OFFICIAL RECEIPT' : 'PROVISIONAL RECEIPT', 142, 21);
   doc.setFontSize(10.5);
   doc.text(data.registrationId, 142, 30);
 
@@ -54,7 +63,11 @@ export const generateRegistrationReceiptPDF = (data: {
   doc.setTextColor(...textDark);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
-  doc.text('DELEGATE REGISTRATION ACKNOWLEDGEMENT', 20, 64);
+  doc.text(
+    isPaid ? 'DELEGATE PAYMENT RECEIPT & CONFIRMATION' : 'DELEGATE REGISTRATION ACKNOWLEDGEMENT',
+    20,
+    64
+  );
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
@@ -110,18 +123,21 @@ export const generateRegistrationReceiptPDF = (data: {
   // Payment Details Box
   doc.setFillColor(...softBg);
   doc.setDrawColor(...logoGold);
-  doc.roundedRect(20, 160, 170, 56, 3, 3, 'FD');
+  doc.roundedRect(20, 160, 170, data.razorpayOrderId ? 62 : 56, 3, 3, 'FD');
 
   doc.setTextColor(...logoBlue);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
   doc.text('PAYMENT & TRANSACTION PARTICULARS', 26, 169);
 
-  const baseFee = data.formData.baseFee || (data.formData.category === 'Resident' ? 4500 : data.formData.category === 'Accompanying Person' ? 4000 : 6500);
+  const baseFee = data.formData.baseFee ?? (data.formData.category === 'Resident' ? 4500 : data.formData.category === 'Accompanying Person' ? 4000 : 6500);
   const workshopFee = data.formData.includeWorkshop ? (data.formData.workshopFee || 6000) : 0;
-  const subtotal = data.formData.subtotalFee || (baseFee + workshopFee);
-  const gst = data.formData.gstFee || Math.round(subtotal * 0.18);
-  const totalFee = data.formData.fee || (subtotal + gst);
+  const subtotal = data.formData.subtotalFee ?? (baseFee + workshopFee);
+  const gst = data.formData.gstFee ?? Math.round(subtotal * 0.18);
+  const totalFee = data.formData.fee ?? (subtotal + gst);
+  const paymentRef = data.razorpayPaymentId || data.formData.razorpayPaymentId || data.formData.transactionId || 'Pending';
+  const orderRef = data.razorpayOrderId || data.formData.razorpayOrderId;
+  const methodLabel = (data.paymentMethod || data.formData.paymentMethod || '').toUpperCase();
 
   const paymentFields = [
     { label: 'Registration Category Fee:', value: `INR ${baseFee.toLocaleString('en-IN')}/-` },
@@ -129,8 +145,12 @@ export const generateRegistrationReceiptPDF = (data: {
     { label: 'Subtotal (Excl. GST):', value: `INR ${subtotal.toLocaleString('en-IN')}/-` },
     { label: 'Goods & Services Tax (18%):', value: `INR ${gst.toLocaleString('en-IN')}/-` },
     { label: 'Total Amount Remitted:', value: `INR ${totalFee.toLocaleString('en-IN')}/-` },
-    { label: 'Transaction Reference / UTR:', value: data.formData.transactionId },
-    { label: 'Current Status:', value: 'Pending Accounts Bank Reconciliation' }
+    { label: orderRef ? 'Razorpay Payment ID:' : 'Transaction Reference / UTR:', value: paymentRef },
+    ...(orderRef ? [{ label: 'Razorpay Order ID:', value: `${orderRef}${methodLabel ? ` (${methodLabel})` : ''}` }] : []),
+    {
+      label: 'Current Status:',
+      value: isPaid ? 'PAID — Verified & Confirmed' : (data.paymentStatus || 'Pending Accounts Bank Reconciliation')
+    }
   ];
 
   let pyPos = 176;
@@ -142,7 +162,11 @@ export const generateRegistrationReceiptPDF = (data: {
 
     doc.setFont('helvetica', field.label === 'Current Status:' ? 'bold' : 'normal');
     if (field.label === 'Current Status:') {
-      doc.setTextColor(212, 155, 0); // #D49B00 gold
+      if (isPaid) {
+        doc.setTextColor(5, 150, 105);
+      } else {
+        doc.setTextColor(212, 155, 0);
+      }
     } else if (field.label === 'Total Amount Remitted:') {
       doc.setTextColor(...logoBlue);
       doc.setFont('helvetica', 'bold');
@@ -150,7 +174,7 @@ export const generateRegistrationReceiptPDF = (data: {
       doc.setTextColor(...textDark);
     }
     doc.text(field.value, 80, pyPos);
-    pyPos += 5.8;
+    pyPos += 5.4;
   });
 
   // Venue & Important Instructions

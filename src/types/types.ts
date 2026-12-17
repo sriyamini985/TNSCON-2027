@@ -22,10 +22,36 @@ export interface RegistrationFormData {
   baseFee?: number;
   subtotalFee?: number;
   gstFee?: number;
+  currency?: string;
+  paymentGateway?: 'RAZORPAY' | 'MANUAL' | string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  paymentMethod?: string;
+  paidAt?: string;
   transactionId: string;
   paymentScreenshot?: File | null;
   paymentScreenshotBase64?: string;
 }
+
+export type RegistrationStatusType =
+  | 'Pending Payment'
+  | 'Pending Verification'
+  | 'Verified'
+  | 'Payment Failed'
+  | 'Rejected'
+  | 'Refunded';
+
+export type PaymentStatusType =
+  | 'Pending'
+  | 'Verification Pending'
+  | 'Paid'
+  | 'Captured'
+  | 'Failed'
+  | 'Cancelled'
+  | 'Verified'
+  | 'Rejected'
+  | 'Refund Initiated'
+  | 'Refunded';
 
 export interface RegistrationRecord {
   id: number;
@@ -53,10 +79,16 @@ export interface RegistrationRecord {
   baseFee?: number;
   subtotalFee?: number;
   gstFee?: number;
-  transactionId: string;
+  currency?: string;
+  paymentGateway?: 'RAZORPAY' | 'MANUAL' | string;
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
+  paymentMethod?: string | null;
+  paidAt?: string | null;
+  transactionId: string | null;
   paymentScreenshot?: string;
-  registrationStatus: 'Pending Verification' | 'Verified' | 'Rejected';
-  paymentStatus: 'Verification Pending' | 'Verified' | 'Rejected';
+  registrationStatus: RegistrationStatusType | string;
+  paymentStatus: PaymentStatusType | string;
   exportStatus: 'Pending' | 'Exported';
   adminNotes?: string;
   rejectionReason?: string;

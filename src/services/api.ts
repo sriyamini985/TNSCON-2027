@@ -110,6 +110,9 @@ export const api = {
       const err = await response.json();
       throw new Error(err.error || 'Registration failed');
     } catch (err: any) {
+      if (err?.message && !err.message.includes('Failed to fetch')) {
+        throw err;
+      }
       console.warn('Backend offline or failed, falling back to local persistent store:', err.message);
       
       // Local fallback logic
@@ -159,6 +162,98 @@ export const api = {
         registration: newRecord
       };
     }
+  },
+
+  // Razorpay: Fetch public configuration (Key ID & Mode only — never Key Secret)
+  async getRazorpayConfig() {
+    const res = await fetch(`${API_BASE}/payments/razorpay/config`);
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Unable to load Razorpay configuration.');
+    }
+    return data;
+  },
+
+  // Razorpay: Create pending registration & server-side order
+  async createRazorpayOrder(formData: Partial<RegistrationFormData>) {
+    const res = await fetch(`${API_BASE}/payments/razorpay/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: formData.title,
+        firstName: formData.firstName,
+        lastName: formData.lastName,
+        gender: formData.gender,
+        designation: formData.designation,
+        qualification: formData.qualification,
+        medicalCouncilNo: formData.medicalCouncilNo,
+        hospital: formData.hospital,
+        address: formData.address,
+        city: formData.city,
+        state: formData.state,
+        pinCode: formData.pinCode,
+        mobile: formData.mobile,
+        email: formData.email,
+        category: formData.category,
+        speciality: formData.speciality,
+        attendNeurologyCme: formData.attendNeurologyCme,
+        includeWorkshop: Boolean(formData.includeWorkshop)
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to initiate Razorpay payment order.');
+    }
+    return data;
+  },
+
+  // Razorpay: Verify checkout signature & confirm payment status with backend
+  async verifyRazorpayPayment(payload: {
+    registrationId?: string;
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+  }) {
+    const res = await fetch(`${API_BASE}/payments/razorpay/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Payment verification failed.');
+    }
+    return data;
+  },
+
+  // Razorpay: Record cancelled or failed checkout attempt
+  async markRazorpayPaymentStatus(payload: {
+    registrationId?: string;
+    razorpayOrderId?: string;
+    status: 'Cancelled' | 'Failed';
+    reason?: string;
+    razorpayPaymentId?: string;
+  }) {
+    const res = await fetch(`${API_BASE}/payments/razorpay/mark-status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Unable to update payment attempt status.');
+    }
+    return data;
+  },
+
+  // Razorpay: Check & reconcile payment status by registration ID, order ID, email, or mobile
+  async getRazorpayPaymentStatus(identifier: string) {
+    const res = await fetch(`${API_BASE}/payments/razorpay/status/${encodeURIComponent(identifier)}`);
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Unable to retrieve payment status.');
+    }
+    return data;
   },
 
   // Check Registration Status
