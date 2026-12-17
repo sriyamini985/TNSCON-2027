@@ -22,6 +22,17 @@ import { generateRegistrationReceiptPDF } from '../../services/receiptGenerator'
 import { RegistrationFormData } from '../../types/types';
 
 const PENDING_PAYMENT_STORAGE_KEY = 'tnscon_pending_razorpay_reg';
+const LIVE_TEST_CATEGORY_CARD = {
+  id: 'live-test-10',
+  name: 'Live Payment Test (₹10)',
+  description: 'Temporary ₹10 category for verifying live Razorpay payment & webhook flow.',
+  fee: 10,
+  slabs: { earlyBird: 10, regular: 10, spot: 10, workshop: null },
+  workshopAvailable: false,
+  workshopFee: 0,
+  badge: '₹10 Test',
+  features: ['Temporary live Razorpay gateway verification (₹10 exact)']
+};
 
 export const RegistrationPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -93,6 +104,19 @@ export const RegistrationPage: React.FC = () => {
 
   // Synchronize category fee, specialty-gated workshop add-on, and 18% GST
   useEffect(() => {
+    if (formData.category === LIVE_TEST_CATEGORY_CARD.name) {
+      setFormData(prev => ({
+        ...prev,
+        baseFee: 10,
+        workshopFee: 0,
+        subtotalFee: 10,
+        gstFee: 0,
+        fee: 10,
+        includeWorkshop: false
+      }));
+      return;
+    }
+
     const found = registrationCategories.find(c => c.name === formData.category) || registrationCategories[0];
     const base = found.fee;
     
@@ -601,8 +625,8 @@ export const RegistrationPage: React.FC = () => {
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      {registrationCategories.map((c) => (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {[...registrationCategories, LIVE_TEST_CATEGORY_CARD].map((c) => (
                         <div
                           key={c.id}
                           onClick={() => setFormData(prev => ({ ...prev, category: c.name }))}
@@ -625,7 +649,7 @@ export const RegistrationPage: React.FC = () => {
                             <span className="text-[11px] text-[#556070] mt-1 block leading-snug">{c.description}</span>
                           </div>
                           <span className="text-[9.5px] text-[#556070] mt-2 block font-medium">
-                            + 18% GST at checkout
+                            {c.id === 'live-test-10' ? 'Exact ₹10 total (no GST)' : '+ 18% GST at checkout'}
                           </span>
                         </div>
                       ))}
@@ -661,7 +685,7 @@ export const RegistrationPage: React.FC = () => {
                     </div>
 
                     {/* Pre-Conference Workshop Option (Available exclusively for Neurosurgery) */}
-                    {formData.speciality === 'Neurosurgery' && formData.category !== 'Accompanying Person' && (
+                    {formData.speciality === 'Neurosurgery' && formData.category !== 'Accompanying Person' && formData.category !== LIVE_TEST_CATEGORY_CARD.name && (
                       <div 
                         onClick={() => setFormData(prev => ({ ...prev, includeWorkshop: !prev.includeWorkshop }))}
                         className={`p-4 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between mt-3 ${

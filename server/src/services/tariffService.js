@@ -31,6 +31,7 @@ export const REGISTRATION_TARIFFS = {
 export const GST_RATE = 0.18;
 export const ACTIVE_SLAB = 'earlyBird';
 export const SUPPORTED_CURRENCY = 'INR';
+export const LIVE_TEST_CATEGORY = 'Live Payment Test (₹10)';
 
 /**
  * Computes authoritative registration fee breakdown on the server.
@@ -46,6 +47,23 @@ export function calculateRegistrationFee({
   includeWorkshop = false,
   slab = ACTIVE_SLAB
 }) {
+  if (category === LIVE_TEST_CATEGORY) {
+    const normalizedSpeciality = speciality === 'Neurology' ? 'Neurology' : 'Neurosurgery';
+    return {
+      category,
+      speciality: normalizedSpeciality,
+      slab: 'test',
+      includeWorkshop: false,
+      baseFee: 10,
+      workshopFee: 0,
+      subtotalFee: 10,
+      gstFee: 0,
+      fee: 10,
+      amountPaise: 1000,
+      currency: SUPPORTED_CURRENCY
+    };
+  }
+
   const categoryConfig = REGISTRATION_TARIFFS[category];
   if (!categoryConfig) {
     throw new Error(`Invalid registration category: ${category}`);
