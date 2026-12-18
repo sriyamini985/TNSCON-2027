@@ -375,28 +375,17 @@ export const api = {
 
   // Admin Auth
   async adminLogin(credentials: { username: string; password: string }) {
-    try {
-      const res = await fetch(`${API_BASE}/admin/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(credentials)
-      });
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem(STORAGE_KEYS.TOKEN, data.token);
-        return data;
-      }
-      const err = await res.json();
-      throw new Error(err.error || 'Login failed');
-    } catch {
-      // Local check fallback
-      if (credentials.username === 'tnscon' && credentials.password === 'tnscon@2027') {
-        const token = 'mock_jwt_token_tnscon2027';
-        localStorage.setItem(STORAGE_KEYS.TOKEN, token);
-        return { success: true, token, user: { username: 'tnscon', role: 'Admin' } };
-      }
-      throw new Error('Invalid administrator credentials.');
+    const res = await fetch(`${API_BASE}/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      localStorage.setItem(STORAGE_KEYS.TOKEN, data.token);
+      return data;
     }
+    throw new Error(data.error || 'Invalid administrator credentials.');
   },
 
   getAdminToken() {

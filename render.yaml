@@ -15,7 +15,7 @@ services:
       - key: ADMIN_USER
         value: tnscon
       - key: ADMIN_PASS
-        value: tnscon@2027
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: SMTP_HOST

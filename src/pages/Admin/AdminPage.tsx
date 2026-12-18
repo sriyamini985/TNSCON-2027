@@ -324,9 +324,6 @@ export const AdminPage: React.FC = () => {
                   placeholder="••••••••••••"
                   className="w-full p-2.5 rounded-lg border border-[#E5DCCB] text-xs font-medium bg-[#FAF5ED] text-[#182230] focus:border-[#003399]"
                 />
-                <p className="text-[10px] text-[#556070] mt-1">
-                  Default credentials seeded: <code>tnscon</code> / <code>tnscon@2027</code>
-                </p>
               </div>
 
               {loginError && (

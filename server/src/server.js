@@ -168,18 +168,22 @@ const authenticateAdmin = (req, res, next) => {
   }
 };
 
-// Seed default Admin on startup
+// Seed / sync Admin from environment configuration on startup
 const seedDefaultAdmin = async () => {
   try {
     const targetUsername = process.env.ADMIN_USER || 'tnscon';
-    const targetPassword = process.env.ADMIN_PASS || 'tnscon@2027';
-    const passwordHash = await bcrypt.hash(targetPassword, 10);
+    const configuredPassword = process.env.ADMIN_PASS;
 
     const existing = await prisma.admin.findUnique({
       where: { username: targetUsername }
     });
 
     if (!existing) {
+      if (!configuredPassword) {
+        console.warn(`[AUTH] Skipping admin seed for "${targetUsername}": ADMIN_PASS is not set.`);
+        return;
+      }
+      const passwordHash = await bcrypt.hash(configuredPassword, 10);
       await prisma.admin.create({
         data: {
           username: targetUsername,
@@ -187,13 +191,16 @@ const seedDefaultAdmin = async () => {
           role: 'Admin'
         }
       });
-      console.log(`[AUTH] Seeded default administrator: ${targetUsername}`);
-    } else {
+      console.log(`[AUTH] Seeded administrator: ${targetUsername}`);
+    } else if (configuredPassword) {
+      const passwordHash = await bcrypt.hash(configuredPassword, 10);
       await prisma.admin.update({
         where: { username: targetUsername },
         data: { passwordHash }
       });
-      console.log(`[AUTH] Admin credentials verified for: ${targetUsername}`);
+      console.log(`[AUTH] Admin credentials synced for: ${targetUsername}`);
+    } else {
+      console.log(`[AUTH] Existing admin retained for: ${targetUsername}`);
     }
   } catch (error) {
     console.error('Error seeding admin user:', error.message);
