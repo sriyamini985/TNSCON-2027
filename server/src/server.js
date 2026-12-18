@@ -51,6 +51,8 @@ const JWT_SECRET = process.env.JWT_SECRET || 'tnscon2027_prestigious_academic_jw
 const defaultOrigins = [
   'https://www.tnscon2027hyd.com',
   'https://tnscon2027hyd.com',
+  'https://www.telangananeuro.com',
+  'https://telangananeuro.com',
   'https://tnscon-2027.vercel.app',
   'http://localhost:5173',
   'http://localhost:5001'
@@ -66,6 +68,7 @@ app.use(cors({
       allowedOrigins.includes(origin) ||
       origin.endsWith('.vercel.app') ||
       origin.endsWith('.tnscon2027hyd.com') ||
+      origin.endsWith('.telangananeuro.com') ||
       process.env.NODE_ENV !== 'production'
     ) {
       return callback(null, true);
