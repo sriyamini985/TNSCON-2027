@@ -3,8 +3,11 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
 import prisma from './db.js';
 import upload from './services/uploadService.js';
 import {
@@ -13,6 +16,10 @@ import {
   validateEmail,
   validateMobileNumber
 } from './services/registrationService.js';
+import {
+  calculateRegistrationFee,
+  getTariffSchedule
+} from './services/tariffService.js';
 import {
   createAbstractSubmission,
   countWords
@@ -30,7 +37,9 @@ import {
   PaymentError,
   getAndReconcilePaymentStatus,
   initiateRazorpayRegistration,
+  isRegistrationPaid,
   processRazorpayWebhook,
+  reconcilePendingPayments,
   recordClientPaymentInterruption,
   verifyRazorpayPayment
 } from './services/paymentService.js';
@@ -44,33 +53,43 @@ import {
 dotenv.config();
 
 const app = express();
-const PORT = process.env.PORT || 5001;
-const JWT_SECRET = process.env.JWT_SECRET || 'tnscon2027_prestigious_academic_jwt_secret_hyd';
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
 
-// CORS Configuration (Configurable for Production Deployment)
+const PORT = process.env.PORT || 5001;
+const DEFAULT_DEV_JWT_SECRET = 'tnscon2027_prestigious_academic_jwt_secret_hyd';
+const isProduction = process.env.NODE_ENV === 'production';
+
+if (isProduction && (!process.env.JWT_SECRET || process.env.JWT_SECRET === DEFAULT_DEV_JWT_SECRET)) {
+  console.error('[CRITICAL SECURITY WARNING] JWT_SECRET is missing or using the legacy default in production! Rotate JWT_SECRET in Render Environment Variables immediately.');
+}
+
+const JWT_SECRET = process.env.JWT_SECRET || (isProduction ? crypto.randomBytes(32).toString('hex') : DEFAULT_DEV_JWT_SECRET);
+const VIEWER_JWT_SECRET = process.env.VIEWER_JWT_SECRET || crypto.createHash('sha256').update(`${JWT_SECRET}:viewer_only`).digest('hex');
+
+// CORS Configuration (Strict Exact Origin Allowlist)
 const defaultOrigins = [
   'https://www.tnscon2027hyd.com',
   'https://tnscon2027hyd.com',
   'https://www.telangananeuro.com',
   'https://telangananeuro.com',
   'https://tnscon-2027.vercel.app',
-  'http://localhost:5173',
-  'http://localhost:5001'
+  ...(isProduction ? [] : ['http://localhost:5173', 'http://localhost:5174', 'http://127.0.0.1:5173', 'http://localhost:5001'])
 ];
 const allowedOrigins = process.env.ALLOWED_ORIGINS
-  ? process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim())
+  ? process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim()).filter(Boolean)
   : defaultOrigins;
 
 app.use(cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
-    if (
-      allowedOrigins.includes(origin) ||
-      origin.endsWith('.vercel.app') ||
-      origin.endsWith('.tnscon2027hyd.com') ||
-      origin.endsWith('.telangananeuro.com') ||
-      process.env.NODE_ENV !== 'production'
-    ) {
+    if (allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    if (!isProduction && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
       return callback(null, true);
     }
     return callback(new Error('CORS policy: This origin is not authorized.'));
@@ -109,39 +128,69 @@ app.post(
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Static uploads serving
-const uploadsDir = path.resolve(process.cwd(), 'uploads');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
-app.use('/uploads', express.static(uploadsDir));
+// Rate Limiters (Brute-force & abuse protection; webhooks exempt)
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 250,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please try again shortly.' }
+});
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts. Please wait 15 minutes before trying again.' }
+});
+
+const orderLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many payment/registration requests. Please wait a moment and try again.' }
+});
+
+const statusLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many status lookup requests. Please wait a moment.' }
+});
+
+app.use('/api', (req, res, next) => {
+  if (req.path === '/payments/razorpay/webhook') {
+    return next();
+  }
+  return apiLimiter(req, res, next);
+});
 
 // Health Check Endpoint (monitors Render uptime & keeps Supabase DB active)
 app.get(['/health', '/api/health'], async (req, res) => {
   try {
-    await prisma.$queryRawUnsafe('SELECT 1');
+    await prisma.$queryRaw`SELECT 1`;
     res.json({
       status: 'healthy',
       database: 'connected',
       timestamp: new Date().toISOString()
     });
   } catch (err) {
+    console.error('[HEALTH CHECK ERROR]:', err.message);
     res.status(500).json({
       status: 'degraded',
-      database: err.message,
+      database: 'unreachable',
       timestamp: new Date().toISOString()
     });
   }
 });
 
-// JWT Middleware for Admin protection
+// JWT Middleware for Admin protection (Authorization Bearer header only + role enforcement)
 const authenticateAdmin = (req, res, next) => {
   const authHeader = req.headers['authorization'];
-  let token = authHeader && authHeader.split(' ')[1];
-
-  if (!token && req.query.token) {
-    token = req.query.token;
-  }
+  const token = authHeader && authHeader.split(' ')[1];
 
   if (!token) {
     return res.status(401).json({ error: 'Access token missing' });
@@ -158,15 +207,28 @@ const authenticateAdmin = (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded || !['Admin', 'SuperAdmin'].includes(decoded.role)) {
+      return res.status(403).json({
+        error: 'Forbidden: Administrator privileges required.',
+        code: 'FORBIDDEN'
+      });
+    }
     req.admin = decoded;
     next();
   } catch (err) {
-    return res.status(401).json({ 
-      error: 'Session expired or invalid. Please log in again.', 
-      code: 'UNAUTHORIZED' 
+    return res.status(401).json({
+      error: 'Session expired or invalid. Please log in again.',
+      code: 'UNAUTHORIZED'
     });
   }
 };
+
+// Admin-authenticated uploads serving (prevents public enumeration of local uploaded files)
+const uploadsDir = path.resolve(process.cwd(), 'uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+app.use('/uploads', authenticateAdmin, express.static(uploadsDir));
 
 // Seed / sync Admin from environment configuration on startup
 const seedDefaultAdmin = async () => {
@@ -211,6 +273,14 @@ const seedDefaultAdmin = async () => {
 // RAZORPAY ONLINE PAYMENT & REGISTRATION ENDPOINTS
 // -------------------------------------------------------------
 
+// Public server-authoritative registration tariff schedule & active slab
+app.get('/api/tariffs', (req, res) => {
+  return res.json({
+    success: true,
+    ...getTariffSchedule()
+  });
+});
+
 // Public client configuration (never exposes RAZORPAY_KEY_SECRET)
 app.get('/api/payments/razorpay/config', (req, res) => {
   const cfg = getRazorpayConfig();
@@ -219,12 +289,13 @@ app.get('/api/payments/razorpay/config', (req, res) => {
     configured: Boolean(cfg.keyId && cfg.keySecret),
     keyId: cfg.keyId || null,
     mode: cfg.mode,
-    currency: 'INR'
+    currency: 'INR',
+    testTierEnabled: process.env.ENABLE_TEST_PAYMENT_TIER === 'true'
   });
 });
 
 // Create / resume pending registration & generate server-side Razorpay order
-app.post(['/api/payments/razorpay/create-order', '/api/registrations/initiate'], async (req, res) => {
+app.post(['/api/payments/razorpay/create-order', '/api/registrations/initiate'], orderLimiter, async (req, res) => {
   try {
     const result = await initiateRazorpayRegistration(req.body);
     return res.status(201).json({
@@ -247,7 +318,7 @@ app.post(['/api/payments/razorpay/create-order', '/api/registrations/initiate'],
 });
 
 // Verify Razorpay checkout signature + confirm payment status with Razorpay API
-app.post('/api/payments/razorpay/verify', async (req, res) => {
+app.post('/api/payments/razorpay/verify', orderLimiter, async (req, res) => {
   try {
     const result = await verifyRazorpayPayment(req.body);
     return res.json({
@@ -269,7 +340,7 @@ app.post('/api/payments/razorpay/verify', async (req, res) => {
 });
 
 // Record checkout cancellation or failure (never allowed to mark PAID)
-app.post('/api/payments/razorpay/mark-status', async (req, res) => {
+app.post('/api/payments/razorpay/mark-status', statusLimiter, async (req, res) => {
   try {
     const result = await recordClientPaymentInterruption(req.body);
     return res.json({
@@ -288,7 +359,7 @@ app.post('/api/payments/razorpay/mark-status', async (req, res) => {
 });
 
 // Check & reconcile Razorpay registration status (handles browser refresh / delayed webhook)
-app.get('/api/payments/razorpay/status/:identifier', async (req, res) => {
+app.get('/api/payments/razorpay/status/:identifier', statusLimiter, async (req, res) => {
   try {
     const registration = await getAndReconcilePaymentStatus(req.params.identifier);
     return res.json({
@@ -309,7 +380,7 @@ app.get('/api/payments/razorpay/status/:identifier', async (req, res) => {
 // PUBLIC REGISTRATION ENDPOINTS (Manual UTR Fallback & Status Lookup)
 // -------------------------------------------------------------
 
-app.post('/api/registrations', upload.single('paymentScreenshot'), async (req, res) => {
+app.post('/api/registrations', orderLimiter, upload.single('paymentScreenshot'), async (req, res) => {
   try {
     const {
       title,
@@ -329,11 +400,9 @@ app.post('/api/registrations', upload.single('paymentScreenshot'), async (req, r
       category,
       speciality,
       attendNeurologyCme,
-      fee,
-      baseFee,
-      workshopFee,
-      gstFee,
-      transactionId
+      includeWorkshop,
+      transactionId,
+      termsAccepted
     } = req.body;
 
     // Required fields check
@@ -370,6 +439,18 @@ app.post('/api/registrations', upload.single('paymentScreenshot'), async (req, r
       }
     }
 
+    // Always calculate authoritative fees server-side (never trust client-submitted fee values)
+    let tariff;
+    try {
+      tariff = calculateRegistrationFee({
+        category,
+        speciality,
+        includeWorkshop: includeWorkshop === true || includeWorkshop === 'true'
+      });
+    } catch (tariffErr) {
+      return res.status(400).json({ error: tariffErr.message || 'Invalid registration category.' });
+    }
+
     const registration = await createRegistration({
       title,
       firstName,
@@ -378,7 +459,7 @@ app.post('/api/registrations', upload.single('paymentScreenshot'), async (req, r
       designation,
       qualification,
       speciality,
-      attendNeurologyCme,
+      attendNeurologyCme: attendNeurologyCme === true || attendNeurologyCme === 'true',
       medicalCouncilNo,
       hospital,
       address,
@@ -387,13 +468,15 @@ app.post('/api/registrations', upload.single('paymentScreenshot'), async (req, r
       pinCode,
       mobile,
       email,
-      category,
-      fee: parseFloat(fee) || 0,
-      baseFee: baseFee ? parseFloat(baseFee) : null,
-      workshopFee: workshopFee ? parseFloat(workshopFee) : null,
-      gstFee: gstFee ? parseFloat(gstFee) : null,
+      category: tariff.category,
+      slab: tariff.slab,
+      fee: tariff.fee,
+      baseFee: tariff.baseFee,
+      workshopFee: tariff.workshopFee,
+      gstFee: tariff.gstFee,
       transactionId,
-      paymentScreenshot: paymentScreenshotUrl
+      paymentScreenshot: paymentScreenshotUrl,
+      termsAcceptedAt: termsAccepted === true || termsAccepted === 'true' ? new Date() : null
     });
 
     // Send confirmation email asynchronously
@@ -424,7 +507,7 @@ app.post('/api/registrations', upload.single('paymentScreenshot'), async (req, r
 });
 
 // Check Registration Status (with automatic Razorpay reconciliation if still pending)
-app.get('/api/registrations/status/:query', async (req, res) => {
+app.get('/api/registrations/status/:query', statusLimiter, async (req, res) => {
   try {
     const registration = await getAndReconcilePaymentStatus(req.params.query);
     return res.json({
@@ -559,7 +642,7 @@ app.post('/api/abstracts', abstractUploadFields, async (req, res) => {
 });
 
 // Check Abstract Status
-app.get('/api/abstracts/status/:query', async (req, res) => {
+app.get('/api/abstracts/status/:query', statusLimiter, async (req, res) => {
   try {
     const query = req.params.query.trim();
     const abs = await prisma.abstractSubmission.findFirst({
@@ -607,8 +690,8 @@ app.post('/api/viewer/login', async (req, res) => {
     const identity = email || username || 'Public Viewer';
     const token = jwt.sign(
       { role: 'Viewer', username: identity },
-      JWT_SECRET,
-      { expiresIn: '30d' }
+      VIEWER_JWT_SECRET,
+      { expiresIn: '24h' }
     );
 
     return res.json({
@@ -625,10 +708,32 @@ app.post('/api/viewer/login', async (req, res) => {
   }
 });
 
+// Public Accepted Abstracts List (strictly Accepted + zero PII fields)
 app.get('/api/abstracts/public', async (req, res) => {
   try {
     const abstracts = await prisma.abstractSubmission.findMany({
-      orderBy: { createdAt: 'desc' }
+      where: { status: 'Accepted' },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        submissionId: true,
+        title: true,
+        category: true,
+        specialty: true,
+        subTopic: true,
+        wordCount: true,
+        presentingAuthorTitle: true,
+        presentingAuthorName: true,
+        presentingAuthorDesignation: true,
+        presentingAuthorInstitution: true,
+        coAuthors: true,
+        introduction: true,
+        results: true,
+        conclusion: true,
+        fullAbstractText: true,
+        status: true,
+        createdAt: true
+      }
     });
     return res.json({ success: true, abstracts });
   } catch (error) {
@@ -641,7 +746,7 @@ app.get('/api/abstracts/public', async (req, res) => {
 // ADMIN AUTHENTICATION
 // -------------------------------------------------------------
 
-app.post('/api/admin/login', async (req, res) => {
+app.post('/api/admin/login', authLimiter, async (req, res) => {
   try {
     const { username, password } = req.body;
     if (!username || !password) {
@@ -664,7 +769,7 @@ app.post('/api/admin/login', async (req, res) => {
     const token = jwt.sign(
       { id: admin.id, username: admin.username, role: admin.role },
       JWT_SECRET,
-      { expiresIn: '30d' }
+      { expiresIn: '12h' }
     );
 
     return res.json({
@@ -799,7 +904,7 @@ app.get('/api/admin/registrations', authenticateAdmin, async (req, res) => {
 app.patch('/api/admin/registrations/:id/status', authenticateAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, notes, rejectionReason, registration: clientReg } = req.body;
+    const { status, notes, rejectionReason } = req.body;
 
     if (!['Verified', 'Rejected', 'Pending Verification'].includes(status)) {
       return res.status(400).json({ error: 'Invalid registration status specified.' });
@@ -808,35 +913,34 @@ app.patch('/api/admin/registrations/:id/status', authenticateAdmin, async (req, 
     const isNumeric = /^\d+$/.test(id);
     const where = isNumeric ? { id: parseInt(id, 10) } : { registrationId: id };
 
+    const existing = await prisma.registration.findUnique({ where });
+    if (!existing) {
+      return res.status(404).json({ error: `Registration ${id} not found.` });
+    }
+
+    // Preserve verified Razorpay 'Paid' state when admin updates review status
+    const alreadyPaid = isRegistrationPaid(existing);
+    const nextPaymentStatus = alreadyPaid && existing.paymentStatus === 'Paid'
+      ? 'Paid'
+      : status === 'Verified'
+        ? 'Verified'
+        : status === 'Rejected'
+          ? 'Rejected'
+          : 'Verification Pending';
+
     const updateData = {
       registrationStatus: status,
-      paymentStatus: status === 'Verified' ? 'Verified' : status === 'Rejected' ? 'Rejected' : 'Verification Pending',
+      paymentStatus: nextPaymentStatus,
       adminNotes: notes || null,
       rejectionReason: rejectionReason || null,
       verifiedAt: status === 'Verified' ? new Date() : null,
       verifiedBy: req.admin.username
     };
 
-    let updated = null;
-    try {
-      updated = await prisma.registration.update({
-        where,
-        data: updateData
-      });
-    } catch (dbErr) {
-      console.warn('Prisma registration status update warning:', dbErr.message);
-      // Fallback: construct updated record using client provided registration data
-      if (clientReg) {
-        updated = {
-          ...clientReg,
-          ...updateData
-        };
-      }
-    }
-
-    if (!updated && clientReg) {
-      updated = { ...clientReg, ...updateData };
-    }
+    const updated = await prisma.registration.update({
+      where,
+      data: updateData
+    });
 
     // Automatically send verification & payment successful confirmation email
     let emailResult = null;
@@ -912,20 +1016,27 @@ app.post('/api/admin/registrations/:id/send-verification-email', authenticateAdm
   }
 });
 
-// Delete Registration
+// Delete Registration (blocked for Paid or Verified records for audit compliance)
 app.delete('/api/admin/registrations/:id', authenticateAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const isNumeric = /^\d+$/.test(id);
     const where = isNumeric ? { id: parseInt(id, 10) } : { registrationId: id };
 
-    try {
-      await prisma.registration.delete({ where });
-    } catch (e) {
-      console.warn('Prisma delete registration fallback/not found in DB:', e.message);
+    const existing = await prisma.registration.findUnique({ where });
+    if (!existing) {
+      return res.status(404).json({ error: `Registration ${id} not found.` });
     }
 
-    return res.json({ success: true, message: `Registration ${id} deleted successfully.` });
+    if (isRegistrationPaid(existing)) {
+      return res.status(400).json({
+        error: 'Paid or verified registrations cannot be deleted for financial, receipt, and GST audit compliance.'
+      });
+    }
+
+    await prisma.registration.delete({ where });
+
+    return res.json({ success: true, message: `Registration ${existing.registrationId || id} deleted successfully.` });
   } catch (error) {
     console.error('Delete registration error:', error);
     return res.status(500).json({ error: 'Failed to delete registration.' });
@@ -939,7 +1050,7 @@ app.get('/api/admin/registrations/export/excel', authenticateAdmin, async (req, 
       orderBy: { createdAt: 'desc' }
     });
 
-    const buffer = exportToExcel(registrations);
+    const buffer = await exportToExcel(registrations);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="TNSCON_2027_Registrations.xlsx"');
     return res.send(buffer);
@@ -1068,7 +1179,7 @@ app.get('/api/admin/abstracts/export/excel', authenticateAdmin, async (req, res)
       orderBy: { createdAt: 'desc' }
     });
 
-    const buffer = exportAbstractsToExcel(abstracts);
+    const buffer = await exportAbstractsToExcel(abstracts);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="TNSCON_2027_Abstracts.xlsx"');
     return res.send(buffer);
@@ -1135,6 +1246,23 @@ app.post('/api/admin/settings', authenticateAdmin, async (req, res) => {
   }
 });
 
+app.post('/api/admin/payments/reconcile', authenticateAdmin, async (req, res) => {
+  try {
+    const olderThanMinutes = Number(req.body?.olderThanMinutes ?? 5);
+    const limit = Number(req.body?.limit ?? 25);
+    const summary = await reconcilePendingPayments({
+      db: prisma,
+      emailSender: sendRazorpayPaymentSuccessEmail,
+      olderThanMinutes: Number.isFinite(olderThanMinutes) ? olderThanMinutes : 5,
+      limit: Number.isFinite(limit) ? limit : 25
+    });
+    return res.json({ success: true, summary });
+  } catch (error) {
+    console.error('Payment reconciliation error:', error);
+    return res.status(500).json({ error: error.message || 'Payment reconciliation failed.' });
+  }
+});
+
 // Centralized Error Handling Middleware (Catches Multer, validation, and runtime errors)
 app.use((err, req, res, next) => {
   if (err.name === 'MulterError') {
@@ -1153,6 +1281,26 @@ if (process.env.DISABLE_AUTO_LISTEN !== 'true') {
     console.log(`[TNSCON 2027 API] Server running on port ${PORT}`);
     console.log(`[RAZORPAY] Gateway mode: ${rzpCfg.mode.toUpperCase()} | Configured: ${Boolean(rzpCfg.keyId && rzpCfg.keySecret)}`);
     await seedDefaultAdmin();
+
+    // Background payment reconciliation & receipt email retry every 10 minutes
+    const reconcileTimer = setInterval(async () => {
+      try {
+        const summary = await reconcilePendingPayments({
+          db: prisma,
+          emailSender: sendRazorpayPaymentSuccessEmail,
+          olderThanMinutes: 5,
+          limit: 20
+        });
+        if (summary.reconciledCount > 0 || summary.emailsRetried > 0) {
+          console.log('[RECONCILE JOB]', JSON.stringify(summary));
+        }
+      } catch (err) {
+        console.warn('[RECONCILE JOB WARNING]:', err.message);
+      }
+    }, 10 * 60 * 1000);
+    if (typeof reconcileTimer.unref === 'function') {
+      reconcileTimer.unref();
+    }
   });
 }
 

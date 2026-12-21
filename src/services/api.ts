@@ -164,6 +164,25 @@ export const api = {
     }
   },
 
+  // Fetch active tariff slab and official fees from backend
+  async getTariffs() {
+    try {
+      const res = await fetch(`${API_BASE}/tariffs`);
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {
+      // Fallback to IST date-derived slab below if offline
+    }
+    const nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const activeSlab = nowIst <= '2027-01-15' ? 'earlyBird' : nowIst <= '2027-02-25' ? 'regular' : 'spot';
+    return {
+      success: true,
+      activeSlab,
+      testTierEnabled: import.meta.env.VITE_ENABLE_TEST_PAYMENT_TIER === 'true'
+    };
+  },
+
   // Razorpay: Fetch public configuration (Key ID & Mode only — never Key Secret)
   async getRazorpayConfig() {
     const res = await fetch(`${API_BASE}/payments/razorpay/config`);
@@ -197,7 +216,8 @@ export const api = {
         category: formData.category,
         speciality: formData.speciality,
         attendNeurologyCme: formData.attendNeurologyCme,
-        includeWorkshop: Boolean(formData.includeWorkshop)
+        includeWorkshop: Boolean(formData.includeWorkshop),
+        termsAccepted: Boolean((formData as any).termsAccepted)
       })
     });
     const data = await res.json();
@@ -462,7 +482,7 @@ export const api = {
       const res = await fetch(`${API_BASE}/admin/registrations?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         handleAdminUnauthorized();
         throw new Error('UNAUTHORIZED');
       }
@@ -484,12 +504,12 @@ export const api = {
     }
     if (filters?.search) {
       const s = filters.search.toLowerCase();
-      regs = regs.filter(r => 
-        r.registrationId.toLowerCase().includes(s) ||
-        r.firstName.toLowerCase().includes(s) ||
-        r.email.toLowerCase().includes(s) ||
-        r.hospital.toLowerCase().includes(s) ||
-        r.transactionId.toLowerCase().includes(s)
+      regs = regs.filter(r =>
+        (r.registrationId || '').toLowerCase().includes(s) ||
+        (r.firstName || '').toLowerCase().includes(s) ||
+        (r.email || '').toLowerCase().includes(s) ||
+        (r.hospital || '').toLowerCase().includes(s) ||
+        (r.transactionId || '').toLowerCase().includes(s)
       );
     }
     return { success: true, registrations: regs, pagination: { total: regs.length, totalPages: 1 } };
@@ -507,7 +527,7 @@ export const api = {
         },
         body: JSON.stringify({ status, notes, rejectionReason, registration: registrationData })
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         handleAdminUnauthorized();
         throw new Error('UNAUTHORIZED');
       }
@@ -518,7 +538,13 @@ export const api = {
         const idx = regs.findIndex(r => r.id === id);
         if (idx !== -1) {
           regs[idx].registrationStatus = status;
-          regs[idx].paymentStatus = status === 'Verified' ? 'Verified' : status === 'Rejected' ? 'Rejected' : 'Verification Pending';
+          regs[idx].paymentStatus = regs[idx].paymentStatus === 'Paid'
+            ? 'Paid'
+            : status === 'Verified'
+              ? 'Verified'
+              : status === 'Rejected'
+                ? 'Rejected'
+                : 'Verification Pending';
           regs[idx].adminNotes = notes;
           regs[idx].rejectionReason = rejectionReason;
           regs[idx].verifiedAt = status === 'Verified' ? new Date().toISOString() : null;
@@ -572,7 +598,7 @@ export const api = {
         },
         body: JSON.stringify({ registration: registrationData })
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         handleAdminUnauthorized();
         throw new Error('UNAUTHORIZED');
       }
@@ -592,12 +618,19 @@ export const api = {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         handleAdminUnauthorized();
         throw new Error('UNAUTHORIZED');
       }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to delete registration.');
+      }
+      return data;
     } catch (e: any) {
-      if (e?.message === 'UNAUTHORIZED') throw e;
+      if (e?.message === 'UNAUTHORIZED' || (e instanceof Error && !e.message.includes('fetch'))) {
+        throw e;
+      }
       console.warn('Delete registration fallback to local storage');
     }
 
@@ -607,6 +640,53 @@ export const api = {
     return { success: true, message: 'Registration deleted successfully.' };
   },
 
+  // Secure authenticated admin export (sends Authorization Bearer header — never ?token= in URL)
+  async downloadAdminExport(endpointPath: string, filename: string) {
+    const token = this.getAdminToken();
+    const res = await fetch(`${API_BASE}${endpointPath}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (res.status === 401 || res.status === 403) {
+      handleAdminUnauthorized();
+      throw new Error('UNAUTHORIZED');
+    }
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || 'Failed to download export.');
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  },
+
+  // Trigger Razorpay pending payment reconciliation & confirmation email retry
+  async reconcilePayments(olderThanMinutes = 0, limit = 25) {
+    const token = this.getAdminToken();
+    const res = await fetch(`${API_BASE}/admin/payments/reconcile`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ olderThanMinutes, limit })
+    });
+    if (res.status === 401 || res.status === 403) {
+      handleAdminUnauthorized();
+      throw new Error('UNAUTHORIZED');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Payment reconciliation failed.');
+    }
+    return data;
+  },
+
   // Admin Abstracts
   async getAdminAbstracts() {
     const token = this.getAdminToken();
@@ -614,7 +694,7 @@ export const api = {
       const res = await fetch(`${API_BASE}/admin/abstracts`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         handleAdminUnauthorized();
         throw new Error('UNAUTHORIZED');
       }
@@ -642,7 +722,7 @@ export const api = {
         },
         body: JSON.stringify({ status, reviewerNotes: notes })
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         handleAdminUnauthorized();
         throw new Error('UNAUTHORIZED');
       }
@@ -673,7 +753,7 @@ export const api = {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         handleAdminUnauthorized();
         throw new Error('UNAUTHORIZED');
       }

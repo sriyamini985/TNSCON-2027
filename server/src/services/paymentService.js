@@ -11,7 +11,7 @@ import {
   verifyWebhookSignature
 } from './razorpayService.js';
 import {
-  generateRegistrationId,
+  createWithUniqueRegistrationId,
   validateEmail,
   validateMobileNumber
 } from './registrationService.js';
@@ -95,7 +95,8 @@ export async function initiateRazorpayRegistration(
     category,
     speciality,
     attendNeurologyCme,
-    includeWorkshop
+    includeWorkshop,
+    termsAccepted
   } = payload || {};
 
   if (!firstName?.trim() || !hospital?.trim() || !mobile?.trim() || !email?.trim() || !category?.trim()) {
@@ -186,21 +187,27 @@ export async function initiateRazorpayRegistration(
   };
 
   let registration;
+  const acceptedAt = termsAccepted ? new Date() : undefined;
   if (existingPending) {
     registration = await db.registration.update({
       where: { id: existingPending.id },
-      data: regInput
-    });
-  } else {
-    const registrationId = await generateRegistrationId(db);
-    registration = await db.registration.create({
       data: {
-        registrationId,
         ...regInput,
-        paymentScreenshot: '',
-        exportStatus: 'Pending'
+        ...(acceptedAt ? { termsAcceptedAt: acceptedAt } : {})
       }
     });
+  } else {
+    registration = await createWithUniqueRegistrationId(db, (registrationId) =>
+      db.registration.create({
+        data: {
+          registrationId,
+          ...regInput,
+          ...(acceptedAt ? { termsAcceptedAt: acceptedAt } : {}),
+          paymentScreenshot: '',
+          exportStatus: 'Pending'
+        }
+      })
+    );
   }
 
   // Create Razorpay order on server
@@ -303,12 +310,42 @@ async function finalizeCapturedPayment({
   const method = razorpayPaymentEntity.method || paymentRecord.paymentMethod || null;
   const txRef = extractTransactionReference(razorpayPaymentEntity) || paymentId;
 
-  const { updatedPayment, updatedReg, shouldSendEmail } = await db.$transaction(async (tx) => {
+  const { updatedPayment, updatedReg, shouldSendEmail, duplicatePaymentDetected } = await db.$transaction(async (tx) => {
     const freshReg = await tx.registration.findUnique({ where: { id: registration.id } });
     const freshPayment = await tx.payment.findUnique({ where: { id: paymentRecord.id } });
 
     const alreadyPaid = isRegistrationPaid(freshReg) && freshPayment?.status === 'Paid';
+    const paidUnderDifferentOrder =
+      isRegistrationPaid(freshReg) &&
+      freshReg?.razorpayOrderId &&
+      freshReg.razorpayOrderId !== paymentRecord.razorpayOrderId;
+
     const nextSignature = razorpaySignature || freshPayment?.razorpaySignature || null;
+
+    if (paidUnderDifferentOrder) {
+      const dupPayment = await tx.payment.update({
+        where: { id: paymentRecord.id },
+        data: {
+          razorpayPaymentId: paymentId,
+          razorpaySignature: nextSignature,
+          status: 'Duplicate Capture',
+          paymentMethod: method,
+          transactionReference: txRef,
+          failureReason: `Duplicate payment captured for already paid registration (${freshReg.registrationId}, primary order ${freshReg.razorpayOrderId}); refund required.`,
+          paidAt: freshPayment?.paidAt || paidAt,
+          rawPayload: JSON.stringify(razorpayPaymentEntity)
+        }
+      });
+      console.warn(
+        `[RAZORPAY DUPLICATE CAPTURE DETECTED] Registration=${freshReg.registrationId} PrimaryOrder=${freshReg.razorpayOrderId} DuplicateOrder=${paymentRecord.razorpayOrderId} Payment=${paymentId}`
+      );
+      return {
+        updatedPayment: dupPayment,
+        updatedReg: freshReg,
+        shouldSendEmail: false,
+        duplicatePaymentDetected: true
+      };
+    }
 
     const p = await tx.payment.update({
       where: { id: paymentRecord.id },
@@ -343,7 +380,8 @@ async function finalizeCapturedPayment({
     return {
       updatedPayment: p,
       updatedReg: r,
-      shouldSendEmail: !alreadyPaid && !freshReg?.confirmationEmailSentAt
+      shouldSendEmail: !alreadyPaid && !freshReg?.confirmationEmailSentAt,
+      duplicatePaymentDetected: false
     };
   });
 
@@ -367,7 +405,8 @@ async function finalizeCapturedPayment({
     registration: buildPublicRegistrationSummary(updatedReg, updatedPayment, { includePrivateContact }),
     payment: updatedPayment,
     emailSent: Boolean(emailResult?.success),
-    alreadyVerified: !shouldSendEmail
+    alreadyVerified: !shouldSendEmail,
+    duplicatePaymentDetected
   };
 }
 
@@ -541,23 +580,21 @@ export async function recordClientPaymentInterruption(
     throw new PaymentError('Client interruption status must be Cancelled or Failed.', 400, 'INVALID_STATUS');
   }
 
-  if (!razorpayOrderId && !registrationId) {
-    throw new PaymentError('Either razorpayOrderId or registrationId is required.', 400, 'MISSING_IDENTIFIER');
+  if (!razorpayOrderId) {
+    throw new PaymentError('razorpayOrderId is required.', 400, 'MISSING_IDENTIFIER');
   }
 
-  const paymentRecord = razorpayOrderId
-    ? await db.payment.findUnique({
-        where: { razorpayOrderId },
-        include: { registration: true }
-      })
-    : await db.payment.findFirst({
-        where: { registrationCode: registrationId },
-        orderBy: { createdAt: 'desc' },
-        include: { registration: true }
-      });
+  const paymentRecord = await db.payment.findUnique({
+    where: { razorpayOrderId },
+    include: { registration: true }
+  });
 
   if (!paymentRecord || !paymentRecord.registration) {
     throw new PaymentError('Pending registration order not found.', 404, 'ORDER_NOT_FOUND');
+  }
+
+  if (registrationId && paymentRecord.registrationCode !== registrationId) {
+    throw new PaymentError('Registration ID does not match this Razorpay order.', 400, 'REGISTRATION_MISMATCH');
   }
 
   if (isRegistrationPaid(paymentRecord.registration) || paymentRecord.status === 'Paid') {
@@ -861,5 +898,89 @@ export async function processRazorpayWebhook(
     eventType,
     status: processingStatus,
     result: resultSummary
+  };
+}
+
+/**
+ * Automated reconciliation & unsent confirmation email retry for pending Razorpay orders.
+ */
+export async function reconcilePendingPayments({
+  db = prisma,
+  emailSender = sendRazorpayPaymentSuccessEmail,
+  olderThanMinutes = 5,
+  limit = 25
+} = {}) {
+  const cutoff = new Date(Date.now() - olderThanMinutes * 60 * 1000);
+  const pendingPayments = await db.payment.findMany({
+    where: {
+      gateway: 'RAZORPAY',
+      status: { in: ['Pending', 'Verification Pending', 'Cancelled'] },
+      createdAt: { lte: cutoff }
+    },
+    include: { registration: true },
+    orderBy: { createdAt: 'desc' },
+    take: limit
+  });
+
+  let reconciledCount = 0;
+  let duplicateCount = 0;
+  let emailsRetried = 0;
+
+  for (const paymentRecord of pendingPayments) {
+    if (!paymentRecord.registration || !paymentRecord.razorpayOrderId) continue;
+    try {
+      const orderPayments = await fetchRazorpayOrderPayments(paymentRecord.razorpayOrderId);
+      const captured = (orderPayments?.items || []).find((p) => p.status === 'captured');
+      if (captured) {
+        const res = await finalizeCapturedPayment({
+          db,
+          paymentRecord,
+          registration: paymentRecord.registration,
+          razorpayPaymentEntity: captured,
+          source: 'scheduled_reconcile',
+          emailSender,
+          includePrivateContact: false
+        });
+        reconciledCount++;
+        if (res.duplicatePaymentDetected) duplicateCount++;
+        if (res.emailSent) emailsRetried++;
+      }
+    } catch (err) {
+      console.warn(`[RECONCILE] Order ${paymentRecord.razorpayOrderId} check failed:`, err.message);
+    }
+  }
+
+  // Also retry confirmation emails for PAID Razorpay registrations where email delivery failed earlier
+  const unsentPaid = await db.registration.findMany({
+    where: {
+      paymentGateway: 'RAZORPAY',
+      paymentStatus: 'Paid',
+      confirmationEmailSentAt: null
+    },
+    take: limit
+  });
+
+  for (const reg of unsentPaid) {
+    if (!reg.email || !emailSender) continue;
+    try {
+      const emailRes = await emailSender(reg);
+      if (emailRes?.success) {
+        await db.registration.update({
+          where: { id: reg.id },
+          data: { confirmationEmailSentAt: new Date() }
+        });
+        emailsRetried++;
+      }
+    } catch (err) {
+      console.warn(`[EMAIL RETRY] Failed for ${reg.registrationId}:`, err.message);
+    }
+  }
+
+  return {
+    checkedPending: pendingPayments.length,
+    reconciledCount,
+    duplicateCount,
+    checkedUnsentEmails: unsentPaid.length,
+    emailsRetried
   };
 }

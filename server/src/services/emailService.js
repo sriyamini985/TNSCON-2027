@@ -1,5 +1,13 @@
 import nodemailer from 'nodemailer';
 
+const escapeHtml = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 const createTransporterWithPort = (port) => {
   const host = process.env.SMTP_HOST;
   const user = process.env.SMTP_USER;
@@ -183,18 +191,24 @@ const getEmailTemplate = (title, preheader, contentHtml) => {
 };
 
 export const sendRegistrationSubmittedEmail = async (reg) => {
-  const fullName = `${reg.title || ''} ${reg.firstName} ${reg.lastName || ''}`.trim();
+  const fullName = escapeHtml(`${reg.title || ''} ${reg.firstName} ${reg.lastName || ''}`.trim());
+  const regId = escapeHtml(reg.registrationId);
+  const category = escapeHtml(reg.category);
+  const speciality = escapeHtml(reg.speciality || 'Neurosurgery');
+  const cmeChoice = escapeHtml(reg.attendNeurologyCme || 'Yes');
+  const txId = escapeHtml(reg.transactionId);
+  const fee = escapeHtml(reg.fee);
   const html = getEmailTemplate(
     'Registration Received',
-    `TNSCON 2027 Registration Received - ${reg.registrationId}`,
+    `TNSCON 2027 Registration Received - ${regId}`,
     `
     <p>Dear ${fullName},</p>
     <p>Thank you for registering for <strong>TNSCON 2027 — The 11th Annual Conference of Telangana Neurosciences Society</strong>.</p>
     <div class="card">
-      <p style="margin: 0 0 6px 0;"><strong>Registration ID:</strong> <span class="badge">${reg.registrationId}</span></p>
-      <p style="margin: 0 0 6px 0;"><strong>Category:</strong> ${reg.category} (${reg.speciality || 'Neurosurgery'}${reg.speciality === 'Neurology' ? ` • CME 12th March: ${reg.attendNeurologyCme || 'Yes'}` : ''})</p>
-      <p style="margin: 0 0 6px 0;"><strong>Transaction Reference / UTR:</strong> <span style="font-family: monospace; font-weight: bold; word-break: break-all;">${reg.transactionId}</span></p>
-      <p style="margin: 0 0 6px 0;"><strong>Amount Paid:</strong> ₹${reg.fee}</p>
+      <p style="margin: 0 0 6px 0;"><strong>Registration ID:</strong> <span class="badge">${regId}</span></p>
+      <p style="margin: 0 0 6px 0;"><strong>Category:</strong> ${category} (${speciality}${reg.speciality === 'Neurology' ? ` • CME 12th March: ${cmeChoice}` : ''})</p>
+      <p style="margin: 0 0 6px 0;"><strong>Transaction Reference / UTR:</strong> <span style="font-family: monospace; font-weight: bold; word-break: break-all;">${txId}</span></p>
+      <p style="margin: 0 0 6px 0;"><strong>Amount Paid:</strong> ₹${fee}</p>
       <p style="margin: 0;"><strong>Payment Status:</strong> <span style="color: #D97706; font-weight: 600;">Verification Pending</span></p>
     </div>
     <p>Our organizing secretariat accounts team is verifying your payment reference with the bank statement. You will receive an official verification confirmation email once approved.</p>
@@ -218,10 +232,17 @@ export const sendRegistrationSubmittedEmail = async (reg) => {
 };
 
 export const sendRegistrationApprovedEmail = async (reg) => {
-  const fullName = `${reg.title || ''} ${reg.firstName} ${reg.lastName || ''}`.trim();
+  const fullName = escapeHtml(`${reg.title || ''} ${reg.firstName} ${reg.lastName || ''}`.trim());
+  const regId = escapeHtml(reg.registrationId);
+  const fee = escapeHtml(reg.fee);
+  const category = escapeHtml(reg.category);
+  const speciality = escapeHtml(reg.speciality || 'Neurosurgery');
+  const cmeChoice = escapeHtml(reg.attendNeurologyCme || 'Yes');
+  const txId = escapeHtml(reg.transactionId);
+  const hospital = escapeHtml(reg.hospital || 'Not Specified');
   const html = getEmailTemplate(
     'Registration Verified & Payment Successful',
-    `TNSCON 2027 Registration Verified & Payment Successful — ${reg.registrationId}`,
+    `TNSCON 2027 Registration Verified & Payment Successful — ${regId}`,
     `
     <div style="text-align: center; margin-bottom: 24px;">
       <div style="display: inline-block; background-color: #ECFDF5; border: 2px solid #059669; border-radius: 50px; padding: 8px 24px;">
@@ -246,7 +267,7 @@ export const sendRegistrationApprovedEmail = async (reg) => {
           Confirmed Registration ID
         </span>
         <span style="font-size: 26px; font-weight: 800; color: #003399; letter-spacing: 1.5px; display: inline-block; background: #FAF5ED; padding: 6px 22px; border-radius: 8px; border: 1.5px solid #D49B00;">
-          ${reg.registrationId}
+          ${regId}
         </span>
       </div>
 
@@ -270,7 +291,7 @@ export const sendRegistrationApprovedEmail = async (reg) => {
             Amount Paid:
           </td>
           <td style="padding: 10px 0; text-align: right; font-weight: 800; color: #003399; font-size: 16px; vertical-align: middle;">
-            ₹${reg.fee}
+            ₹${fee}
           </td>
         </tr>
 
@@ -290,7 +311,7 @@ export const sendRegistrationApprovedEmail = async (reg) => {
             Category & Track:
           </td>
           <td style="padding: 10px 0; text-align: right; font-weight: 600; color: #003399; font-size: 13px; vertical-align: middle;">
-            ${reg.category} (${reg.speciality || 'Neurosurgery'}${reg.speciality === 'Neurology' ? ` • CME 12th March: ${reg.attendNeurologyCme || 'Yes'}` : ''})
+            ${category} (${speciality}${reg.speciality === 'Neurology' ? ` • CME 12th March: ${cmeChoice}` : ''})
           </td>
         </tr>
 
@@ -301,7 +322,7 @@ export const sendRegistrationApprovedEmail = async (reg) => {
               UTR / Transaction Reference:
             </div>
             <div style="font-family: Consolas, Monaco, monospace; font-size: 13px; font-weight: bold; color: #182230; word-break: break-all; background: #FAF5ED; padding: 6px 10px; border-radius: 6px; border: 1px solid #E5DCCB; letter-spacing: 0.5px;">
-              ${reg.transactionId}
+              ${txId}
             </div>
           </td>
         </tr>
@@ -313,7 +334,7 @@ export const sendRegistrationApprovedEmail = async (reg) => {
               Institution / Hospital:
             </div>
             <div style="color: #182230; font-size: 13px; font-weight: 600;">
-              ${reg.hospital || 'Not Specified'}
+              ${hospital}
             </div>
           </td>
         </tr>
@@ -356,22 +377,29 @@ export const sendRegistrationApprovedEmail = async (reg) => {
 };
 
 export const sendRazorpayPaymentSuccessEmail = async (reg, payment = null) => {
-  const fullName = `${reg.title || ''} ${reg.firstName} ${reg.lastName || ''}`.trim();
-  const paymentId = reg.razorpayPaymentId || payment?.razorpayPaymentId || reg.transactionId || 'Confirmed';
-  const orderId = reg.razorpayOrderId || payment?.razorpayOrderId || 'N/A';
-  const method = (reg.paymentMethod || payment?.paymentMethod || 'Online').toUpperCase();
+  const fullName = escapeHtml(`${reg.title || ''} ${reg.firstName} ${reg.lastName || ''}`.trim());
+  const regId = escapeHtml(reg.registrationId);
+  const category = escapeHtml(reg.category);
+  const speciality = escapeHtml(reg.speciality || 'Neurosurgery');
+  const cmeChoice = escapeHtml(reg.attendNeurologyCme || 'Yes');
+  const hospital = escapeHtml(reg.hospital || 'Not Specified');
+  const paymentId = escapeHtml(reg.razorpayPaymentId || payment?.razorpayPaymentId || reg.transactionId || 'Confirmed');
+  const orderId = escapeHtml(reg.razorpayOrderId || payment?.razorpayOrderId || 'N/A');
+  const method = escapeHtml((reg.paymentMethod || payment?.paymentMethod || 'Online').toUpperCase());
   const paidDate = reg.paidAt || payment?.paidAt || new Date();
-  const formattedPaidDate = new Date(paidDate).toLocaleString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
+  const formattedPaidDate = escapeHtml(
+    new Date(paidDate).toLocaleString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    })
+  );
 
   const html = getEmailTemplate(
     'Payment Confirmed & Registration Approved',
-    `TNSCON 2027 Payment Receipt & Confirmed Registration — ${reg.registrationId}`,
+    `TNSCON 2027 Payment Receipt & Confirmed Registration — ${regId}`,
     `
     <div style="text-align: center; margin-bottom: 24px;">
       <div style="display: inline-block; background-color: #ECFDF5; border: 2px solid #059669; border-radius: 50px; padding: 8px 24px;">
@@ -393,7 +421,7 @@ export const sendRazorpayPaymentSuccessEmail = async (reg, payment = null) => {
           Confirmed Registration ID
         </span>
         <span style="font-size: 26px; font-weight: 800; color: #003399; letter-spacing: 1.5px; display: inline-block; background: #FAF5ED; padding: 6px 22px; border-radius: 8px; border: 1.5px solid #D49B00;">
-          ${reg.registrationId}
+          ${regId}
         </span>
       </div>
 
@@ -408,7 +436,7 @@ export const sendRazorpayPaymentSuccessEmail = async (reg, payment = null) => {
         </tr>
         <tr style="border-bottom: 1px solid #F0E8D8;">
           <td style="padding: 9px 0; color: #556070; font-weight: 600;">Amount Paid:</td>
-          <td style="padding: 9px 0; text-align: right; font-weight: 800; color: #003399; font-size: 16px;">₹${Number(reg.fee).toLocaleString('en-IN')} (${reg.currency || 'INR'})</td>
+          <td style="padding: 9px 0; text-align: right; font-weight: 800; color: #003399; font-size: 16px;">₹${Number(reg.fee).toLocaleString('en-IN')} (${escapeHtml(reg.currency || 'INR')})</td>
         </tr>
         <tr style="border-bottom: 1px solid #F0E8D8;">
           <td style="padding: 9px 0; color: #556070; font-weight: 600;">Delegate Name:</td>
@@ -417,7 +445,7 @@ export const sendRazorpayPaymentSuccessEmail = async (reg, payment = null) => {
         <tr style="border-bottom: 1px solid #F0E8D8;">
           <td style="padding: 9px 0; color: #556070; font-weight: 600;">Category & Track:</td>
           <td style="padding: 9px 0; text-align: right; font-weight: 600; color: #003399;">
-            ${reg.category} (${reg.speciality || 'Neurosurgery'}${reg.speciality === 'Neurology' ? ` • CME 12th March: ${reg.attendNeurologyCme || 'Yes'}` : ''})
+            ${category} (${speciality}${reg.speciality === 'Neurology' ? ` • CME 12th March: ${cmeChoice}` : ''})
           </td>
         </tr>
         <tr style="border-bottom: 1px solid #F0E8D8;">
@@ -439,7 +467,7 @@ export const sendRazorpayPaymentSuccessEmail = async (reg, payment = null) => {
         <tr>
           <td colspan="2" style="padding: 9px 0 4px 0;">
             <div style="color: #556070; font-size: 12px; font-weight: 600; margin-bottom: 3px;">Institution / Hospital:</div>
-            <div style="color: #182230; font-size: 13px; font-weight: 600;">${reg.hospital || 'Not Specified'}</div>
+            <div style="color: #182230; font-size: 13px; font-weight: 600;">${hospital}</div>
           </td>
         </tr>
       </table>
@@ -479,17 +507,23 @@ export const sendRazorpayPaymentSuccessEmail = async (reg, payment = null) => {
 };
 
 export const sendAbstractSubmittedEmail = async (abs) => {
+  const authorName = escapeHtml(`${abs.presentingAuthorTitle || ''} ${abs.presentingAuthorName}`.trim());
+  const subId = escapeHtml(abs.submissionId);
+  const category = escapeHtml(abs.category);
+  const specialty = escapeHtml(abs.specialty);
+  const subTopic = escapeHtml(abs.subTopic);
+  const title = escapeHtml(abs.title);
   const html = getEmailTemplate(
     'Abstract Submission Received',
-    `TNSCON 2027 Abstract Acknowledged - ${abs.submissionId}`,
+    `TNSCON 2027 Abstract Acknowledged - ${subId}`,
     `
-    <p>Dear ${abs.presentingAuthorTitle || ''} ${abs.presentingAuthorName},</p>
+    <p>Dear ${authorName},</p>
     <p>Your abstract submission for <strong>TNSCON 2027</strong> has been successfully received by the Scientific Committee.</p>
     <div class="card">
-      <p style="margin: 0 0 6px 0;"><strong>Submission ID:</strong> <span class="badge">${abs.submissionId}</span></p>
-      <p style="margin: 0 0 6px 0;"><strong>Category:</strong> ${abs.category}</p>
-      <p style="margin: 0 0 6px 0;"><strong>Specialty & Topic:</strong> ${abs.specialty} — ${abs.subTopic}</p>
-      <p style="margin: 0 0 6px 0;"><strong>Abstract Title:</strong> <em>"${abs.title}"</em></p>
+      <p style="margin: 0 0 6px 0;"><strong>Submission ID:</strong> <span class="badge">${subId}</span></p>
+      <p style="margin: 0 0 6px 0;"><strong>Category:</strong> ${category}</p>
+      <p style="margin: 0 0 6px 0;"><strong>Specialty & Topic:</strong> ${specialty} — ${subTopic}</p>
+      <p style="margin: 0 0 6px 0;"><strong>Abstract Title:</strong> <em>"${title}"</em></p>
       <p style="margin: 0;"><strong>Current Status:</strong> <span style="color: #2563EB; font-weight: 600;">Under Scientific Review</span></p>
     </div>
     <p><strong>Important Reminder:</strong> As per conference guidelines, all presenting authors must complete delegate registration by <strong>31st January 2027</strong>. Scientific committee review notifications will be communicated via email.</p>

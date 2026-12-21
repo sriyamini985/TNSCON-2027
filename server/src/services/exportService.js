@@ -1,10 +1,67 @@
-import XLSX from 'xlsx';
+import writeXlsxFile from 'write-excel-file/node';
+
+/**
+ * Prevents spreadsheet formula injection (CSV/Excel cells starting with =, +, -, @, \t, \r).
+ */
+export function sanitizeSpreadsheetCell(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  const str = String(value);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+function escapeCsvField(value) {
+  const safe = sanitizeSpreadsheetCell(value);
+  const str = String(safe);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function rowsToCsvBuffer(rows) {
+  if (!rows.length) {
+    return Buffer.from('', 'utf-8');
+  }
+  const headers = Object.keys(rows[0]);
+  const lines = [
+    headers.map(escapeCsvField).join(','),
+    ...rows.map((row) => headers.map((h) => escapeCsvField(row[h])).join(','))
+  ];
+  return Buffer.from(lines.join('\r\n'), 'utf-8');
+}
+
+async function rowsToXlsxBuffer(rows, sheetName) {
+  const headers = rows.length ? Object.keys(rows[0]) : ['No Records'];
+  const headerRow = headers.map((h) => ({
+    value: h,
+    fontWeight: 'bold'
+  }));
+  const dataRows = rows.map((row) =>
+    headers.map((h) => {
+      const val = sanitizeSpreadsheetCell(row[h]);
+      if (typeof val === 'number') {
+        return { type: Number, value: val };
+      }
+      return { type: String, value: String(val) };
+    })
+  );
+
+  const data = [headerRow, ...dataRows];
+  const output = await writeXlsxFile(data, {
+    sheet: sheetName
+  });
+  return Buffer.from(await output.toBuffer());
+}
 
 /**
  * Standard Conference Registration Excel Export
  */
-export const exportToExcel = (registrations) => {
-  const data = registrations.map(reg => {
+export const exportToExcel = async (registrations) => {
+  const rows = registrations.map((reg) => {
     const fullName = `${reg.title || ''} ${reg.firstName} ${reg.lastName || ''}`.trim();
     return {
       'Registration ID': reg.registrationId,
@@ -17,7 +74,7 @@ export const exportToExcel = (registrations) => {
       'Category': reg.category,
       'Speciality': reg.speciality || 'Neurosurgery',
       'Neurology CME (12 March)': reg.speciality === 'Neurology' ? (reg.attendNeurologyCme || 'Yes') : 'N/A',
-      'Registration Fee (INR)': reg.fee,
+      'Registration Fee (INR)': Number(reg.fee) || 0,
       'Payment Gateway': reg.paymentGateway || 'MANUAL',
       'Transaction ID / UTR': reg.transactionId || '',
       'Razorpay Order ID': reg.razorpayOrderId || '',
@@ -28,24 +85,20 @@ export const exportToExcel = (registrations) => {
       'Paid At': reg.paidAt ? new Date(reg.paidAt).toLocaleString('en-IN') : '',
       'City': reg.city || '',
       'State': reg.state || '',
-      'Verified At': reg.verifiedAt ? new Date(reg.verifiedAt).toLocaleString() : 'Pending',
+      'Verified At': reg.verifiedAt ? new Date(reg.verifiedAt).toLocaleString('en-IN') : 'Pending',
       'Verified By': reg.verifiedBy || 'Pending',
       'Registered Date': new Date(reg.createdAt).toLocaleDateString('en-IN')
     };
   });
 
-  const worksheet = XLSX.utils.json_to_sheet(data);
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'TNSCON_2027_Registrations');
-  
-  return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+  return rowsToXlsxBuffer(rows, 'TNSCON_2027_Registrations');
 };
 
 /**
  * Standard CSV Export
  */
 export const exportToCSV = (registrations) => {
-  const data = registrations.map(reg => {
+  const rows = registrations.map((reg) => {
     const fullName = `${reg.title || ''} ${reg.firstName} ${reg.lastName || ''}`.trim();
     return {
       'Registration ID': reg.registrationId,
@@ -68,17 +121,14 @@ export const exportToCSV = (registrations) => {
     };
   });
 
-  const worksheet = XLSX.utils.json_to_sheet(data);
-  const csvContent = XLSX.utils.sheet_to_csv(worksheet);
-  return Buffer.from(csvContent, 'utf-8');
+  return rowsToCsvBuffer(rows);
 };
 
 /**
  * Regxperts Compatible Spot Registration / Scan Roster Export
- * Matches the official Regxperts format (RegID, Name, Email, Phone, Category, KitbagCollected, FoodLogs)
  */
 export const exportToRegxperts = (registrations) => {
-  const data = registrations.map(reg => {
+  const rows = registrations.map((reg) => {
     const fullName = `${reg.title ? reg.title.toUpperCase() + ' ' : ''}${reg.firstName} ${reg.lastName || ''}`.trim().toUpperCase();
     return {
       'RegID': reg.registrationId,
@@ -93,22 +143,20 @@ export const exportToRegxperts = (registrations) => {
     };
   });
 
-  const worksheet = XLSX.utils.json_to_sheet(data);
-  const csvContent = XLSX.utils.sheet_to_csv(worksheet);
-  return Buffer.from(csvContent, 'utf-8');
+  return rowsToCsvBuffer(rows);
 };
 
 /**
  * Scientific Committee Abstract Export
  */
-export const exportAbstractsToExcel = (abstracts) => {
-  const data = abstracts.map(abs => ({
+export const exportAbstractsToExcel = async (abstracts) => {
+  const rows = abstracts.map((abs) => ({
     'Submission ID': abs.submissionId,
     'Category': abs.category,
     'Specialty': abs.specialty,
     'Sub-Topic': abs.subTopic,
     'Title': abs.title,
-    'Word Count': abs.wordCount,
+    'Word Count': Number(abs.wordCount) || 0,
     'Presenting Author': `${abs.presentingAuthorTitle || ''} ${abs.presentingAuthorName}`.trim(),
     'Designation': abs.presentingAuthorDesignation || '',
     'Institution': abs.presentingAuthorInstitution,
@@ -121,9 +169,5 @@ export const exportAbstractsToExcel = (abstracts) => {
     'Submitted On': new Date(abs.createdAt).toLocaleString('en-IN')
   }));
 
-  const worksheet = XLSX.utils.json_to_sheet(data);
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Abstract_Submissions');
-  
-  return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+  return rowsToXlsxBuffer(rows, 'Abstract_Submissions');
 };

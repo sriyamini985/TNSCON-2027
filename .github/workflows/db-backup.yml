@@ -1,0 +1,32 @@
+name: Nightly Database Backup
+
+on:
+  schedule:
+    # Runs daily at 01:30 AM IST (20:00 UTC)
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    if: ${{ vars.ENABLE_DB_BACKUP == 'true' }}
+    steps:
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Dump Supabase PostgreSQL database
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          mkdir -p backup-out
+          TIMESTAMP=$(date -u +%Y-%m-%d_%H%M%S)
+          pg_dump "$SUPABASE_DB_URL" --no-owner --no-acl --format=custom --file="backup-out/tnscon2027-${TIMESTAMP}.dump"
+
+      - name: Upload private backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tnscon2027-db-backup-${{ github.run_number }}
+          path: backup-out/*.dump
+          retention-days: 30

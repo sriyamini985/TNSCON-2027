@@ -11,7 +11,11 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET
-        value: tnscon2027_prestigious_academic_jwt_secret_hyd
+        sync: false
+      - key: VIEWER_JWT_SECRET
+        sync: false
+      - key: ENABLE_TEST_PAYMENT_TIER
+        value: "false"
       - key: ADMIN_USER
         value: tnscon
       - key: ADMIN_PASS
@@ -25,7 +29,7 @@ services:
       - key: SMTP_USER
         value: info@tnscon2027hyd.com
       - key: SMTP_PASS
-        value: Tnscon2027@hyd
+        sync: false
       - key: SMTP_FROM
         value: info@tnscon2027hyd.com
       - key: SMTP_FROM_NAME

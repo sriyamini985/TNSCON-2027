@@ -51,6 +51,12 @@ export const AdminPage: React.FC = () => {
 
   // Rejection reason prompt state
   const [rejectionReason, setRejectionReason] = useState('');
+  const [isReconciling, setIsReconciling] = useState(false);
+
+  const isPaidRegistration = (reg: any) =>
+    reg?.paymentStatus === 'Paid' ||
+    reg?.paymentStatus === 'Verified' ||
+    reg?.registrationStatus === 'Verified';
 
   // Handle unauthorized session expiry events across any admin actions
   useEffect(() => {
@@ -231,17 +237,54 @@ export const AdminPage: React.FC = () => {
     return true;
   });
 
-  // Export handlers
-  const handleExportCSV = () => {
-    window.open(`${API_BASE}/admin/registrations/export/csv?token=${token}`, '_blank');
+  // Export handlers (uses Authorization Bearer header via fetch + Blob; never leaks token in URL)
+  const handleExportCSV = async () => {
+    try {
+      await api.downloadAdminExport('/admin/registrations/export/csv', 'TNSCON_2027_Registrations.csv');
+    } catch (err: any) {
+      if (err?.message !== 'UNAUTHORIZED') {
+        alert('CSV export failed: ' + err.message);
+      }
+    }
   };
 
-  const handleExportExcel = () => {
-    window.open(`${API_BASE}/admin/registrations/export/excel?token=${token}`, '_blank');
+  const handleExportExcel = async () => {
+    try {
+      await api.downloadAdminExport('/admin/registrations/export/excel', 'TNSCON_2027_Registrations.xlsx');
+    } catch (err: any) {
+      if (err?.message !== 'UNAUTHORIZED') {
+        alert('Excel export failed: ' + err.message);
+      }
+    }
   };
 
-  const handleExportRegxperts = () => {
-    window.open(`${API_BASE}/admin/registrations/export/regxperts?token=${token}`, '_blank');
+  const handleExportRegxperts = async () => {
+    try {
+      await api.downloadAdminExport('/admin/registrations/export/regxperts', 'TNSCON_2027_Regxperts_Roster.csv');
+    } catch (err: any) {
+      if (err?.message !== 'UNAUTHORIZED') {
+        alert('Regxperts export failed: ' + err.message);
+      }
+    }
+  };
+
+  const handleReconcilePayments = async () => {
+    if (isReconciling) return;
+    setIsReconciling(true);
+    try {
+      const res = await api.reconcilePayments(0, 25);
+      const s = res.summary || {};
+      await loadData();
+      alert(
+        `Reconciliation complete.\nChecked Pending Orders: ${s.checkedPending ?? 0}\nRecovered as Paid: ${s.reconciledCount ?? 0}\nDuplicate Captures Flagged: ${s.duplicateCount ?? 0}\nConfirmation Emails Retried: ${s.emailsRetried ?? 0}`
+      );
+    } catch (err: any) {
+      if (err?.message !== 'UNAUTHORIZED') {
+        alert('Reconciliation failed: ' + err.message);
+      }
+    } finally {
+      setIsReconciling(false);
+    }
   };
 
   // If Not Authenticated, render Dual Portal Login Card
@@ -546,6 +589,15 @@ export const AdminPage: React.FC = () => {
                   <Download className="w-3.5 h-3.5 text-[#003399]" />
                   <span>Export Regxperts Format Roster (RegID, Kitbag, FoodLogs)</span>
                 </button>
+
+                <button
+                  onClick={handleReconcilePayments}
+                  disabled={isReconciling}
+                  className="px-4 py-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold flex items-center gap-2 hover:bg-emerald-100 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isReconciling ? 'animate-spin' : ''}`} />
+                  <span>{isReconciling ? 'Reconciling Razorpay...' : 'Reconcile Pending Payments'}</span>
+                </button>
               </div>
             </div>
 
@@ -689,16 +741,18 @@ export const AdminPage: React.FC = () => {
                               >
                                 Review & Verify
                               </button>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDeleteRegistration(reg.id, `${reg.registrationId} (${reg.firstName} ${reg.lastName || ''})`);
-                                }}
-                                className="p-1 rounded hover:bg-red-50 text-red-500 hover:text-red-700 transition-colors cursor-pointer"
-                                title="Delete duplicate / test registration"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {!isPaidRegistration(reg) && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteRegistration(reg.id, `${reg.registrationId} (${reg.firstName} ${reg.lastName || ''})`);
+                                  }}
+                                  className="p-1 rounded hover:bg-red-50 text-red-500 hover:text-red-700 transition-colors cursor-pointer"
+                                  title="Delete unpaid / duplicate test registration"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1011,14 +1065,16 @@ export const AdminPage: React.FC = () => {
                 </button>
               )}
 
-              <button
-                onClick={() => handleDeleteRegistration(selectedReg.id, `${selectedReg.registrationId} (${selectedReg.firstName})`)}
-                className="py-2.5 px-3 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer ml-auto"
-                title="Permanently remove duplicate or test registration"
-              >
-                <Trash2 className="w-4 h-4 text-red-600" />
-                <span>Delete</span>
-              </button>
+              {!isPaidRegistration(selectedReg) && (
+                <button
+                  onClick={() => handleDeleteRegistration(selectedReg.id, `${selectedReg.registrationId} (${selectedReg.firstName})`)}
+                  className="py-2.5 px-3 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer ml-auto"
+                  title="Permanently remove unpaid duplicate or test registration"
+                >
+                  <Trash2 className="w-4 h-4 text-red-600" />
+                  <span>Delete</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

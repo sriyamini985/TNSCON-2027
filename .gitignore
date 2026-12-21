@@ -24,11 +24,16 @@ server/.env.*.local
 !.env.example
 !server/.env.example
 
-# Database files
+# Database files & backups
 *.sqlite
 *.sqlite3
 *.db
 *.db-journal
+backups/
+server/backups/
+*.sql
+*.sql.gz
+*.dump
 
 # Logs
 *.log

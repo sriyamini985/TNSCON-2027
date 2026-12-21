@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useSearchParams, useLocation, useNavigate } from 'react-router-dom';
+import { useSearchParams, useLocation, useNavigate, Link } from 'react-router-dom';
 import {
   CheckCircle2,
   AlertCircle,
@@ -22,6 +22,21 @@ import { generateRegistrationReceiptPDF } from '../../services/receiptGenerator'
 import { RegistrationFormData } from '../../types/types';
 
 const PENDING_PAYMENT_STORAGE_KEY = 'tnscon_pending_razorpay_reg';
+const SHOW_LIVE_TEST_CATEGORY = import.meta.env.VITE_ENABLE_TEST_PAYMENT_TIER === 'true';
+
+const getInitialIstSlab = (): 'earlyBird' | 'regular' | 'spot' => {
+  const nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  if (nowIst <= '2027-01-15') return 'earlyBird';
+  if (nowIst <= '2027-02-25') return 'regular';
+  return 'spot';
+};
+
+const SLAB_LABELS: Record<'earlyBird' | 'regular' | 'spot', { short: string; banner: string }> = {
+  earlyBird: { short: 'Early Bird', banner: 'Early Bird Active (Till 15th Jan 2027)' },
+  regular: { short: 'Regular', banner: 'Regular Slab Active (Till 25th Feb 2027)' },
+  spot: { short: 'Spot', banner: 'Spot Slab Active (From 26th Feb 2027)' }
+};
+
 const LIVE_TEST_CATEGORY_CARD = {
   id: 'live-test-10',
   name: 'Live Payment Test (₹10)',
@@ -43,12 +58,20 @@ export const RegistrationPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'register' | 'fees' | 'lookup'>('register');
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
+  const [activeSlab, setActiveSlab] = useState<'earlyBird' | 'regular' | 'spot'>(getInitialIstSlab);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+
+  const availableCategories = SHOW_LIVE_TEST_CATEGORY
+    ? [...registrationCategories, LIVE_TEST_CATEGORY_CARD]
+    : registrationCategories;
 
   // Form State
-  const initialCategory = preselectedCategory || registrationCategories[0].name;
-  const initialFound = registrationCategories.find(c => c.name === initialCategory) || registrationCategories[0];
-  const initialBase = initialFound.fee;
-  const initialGst = Math.round(initialBase * 0.18);
+  const initialCategory = preselectedCategory && availableCategories.some(c => c.name === preselectedCategory)
+    ? preselectedCategory
+    : registrationCategories[0].name;
+  const initialFound = availableCategories.find(c => c.name === initialCategory) || registrationCategories[0];
+  const initialBase = initialFound.slabs?.[getInitialIstSlab()] ?? initialFound.fee;
+  const initialGst = initialCategory === LIVE_TEST_CATEGORY_CARD.name ? 0 : Math.round(initialBase * 0.18);
 
   const [formData, setFormData] = useState<RegistrationFormData>({
     title: 'Dr.',
@@ -102,9 +125,20 @@ export const RegistrationPage: React.FC = () => {
   const [lookupResult, setLookupResult] = useState<any | null>(null);
   const [lookupError, setLookupError] = useState('');
 
-  // Synchronize category fee, specialty-gated workshop add-on, and 18% GST
+  // Fetch active tariff slab from server on mount
   useEffect(() => {
-    if (formData.category === LIVE_TEST_CATEGORY_CARD.name) {
+    api.getTariffs()
+      .then((res) => {
+        if (res?.activeSlab && ['earlyBird', 'regular', 'spot'].includes(res.activeSlab)) {
+          setActiveSlab(res.activeSlab);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Synchronize category fee, active slab, specialty-gated workshop add-on, and 18% GST
+  useEffect(() => {
+    if (SHOW_LIVE_TEST_CATEGORY && formData.category === LIVE_TEST_CATEGORY_CARD.name) {
       setFormData(prev => ({
         ...prev,
         baseFee: 10,
@@ -118,13 +152,13 @@ export const RegistrationPage: React.FC = () => {
     }
 
     const found = registrationCategories.find(c => c.name === formData.category) || registrationCategories[0];
-    const base = found.fee;
-    
+    const base = found.slabs?.[activeSlab] ?? found.fee;
+
     // Per organizing guidelines: Only Neurosurgery is eligible for Hands-on Workshop
     const canHaveWorkshop = found.workshopAvailable && formData.speciality === 'Neurosurgery';
     const willIncludeWorkshop = canHaveWorkshop && formData.includeWorkshop;
     const workshop = willIncludeWorkshop ? (found.workshopFee || 6000) : 0;
-    
+
     const subtotal = base + workshop;
     const gst = Math.round(subtotal * 0.18); // 18% GST
     const total = subtotal + gst;
@@ -138,7 +172,7 @@ export const RegistrationPage: React.FC = () => {
       fee: total,
       includeWorkshop: formData.speciality === 'Neurology' ? false : willIncludeWorkshop
     }));
-  }, [formData.category, formData.speciality, formData.includeWorkshop]);
+  }, [formData.category, formData.speciality, formData.includeWorkshop, activeSlab]);
 
   // Recover pending or completed registration after browser refresh or direct /registration/success navigation
   useEffect(() => {
@@ -242,6 +276,10 @@ export const RegistrationPage: React.FC = () => {
       setErrorMessage('Please enter a valid 10-digit mobile number.');
       return;
     }
+    if (!termsAccepted) {
+      setErrorMessage('Please confirm that you have read and accepted the Terms & Conditions, Cancellation/Refund Policy, and Privacy Policy.');
+      return;
+    }
     setCurrentStep(2);
   };
 
@@ -261,7 +299,10 @@ export const RegistrationPage: React.FC = () => {
         throw new Error('Unable to load Razorpay Checkout. Please check your internet connection and disable any script blockers.');
       }
 
-      const orderRes = await api.createRazorpayOrder(formData);
+      const orderRes = await api.createRazorpayOrder({
+        ...formData,
+        termsAccepted
+      } as RegistrationFormData);
       const { keyId, order, registration } = orderRes;
 
       if (!keyId || !order?.id) {
@@ -621,38 +662,41 @@ export const RegistrationPage: React.FC = () => {
                         1. Select Registration Category *
                       </label>
                       <span className="text-[10.5px] font-bold text-[#D49B00] bg-[#D49B00]/10 border border-[#D49B00]/30 px-2.5 py-0.5 rounded-full">
-                        🟢 Early Bird Active (Till 15th Jan 2027)
+                        🟢 {SLAB_LABELS[activeSlab].banner}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      {[...registrationCategories, LIVE_TEST_CATEGORY_CARD].map((c) => (
-                        <div
-                          key={c.id}
-                          onClick={() => setFormData(prev => ({ ...prev, category: c.name }))}
-                          className={`relative overflow-hidden p-4 rounded-xl border-2 cursor-pointer transition-all flex flex-col justify-between ${
-                            formData.category === c.name
-                              ? 'border-[#003399] bg-[#EBF1FA]/80 shadow-xs ring-1 ring-[#003399]'
-                              : 'border-[#E5DCCB] hover:border-[#003399] bg-[#FFFDF9]'
-                          }`}
-                        >
-                          <div>
-                            <div className="flex items-center justify-between mb-2">
-                              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#003399]/10 text-[#003399]">
-                                {c.badge}
-                              </span>
-                              <span className="font-manrope font-extrabold text-base text-[#003399]">
-                                ₹{c.fee.toLocaleString('en-IN')}
-                              </span>
+                    <div className={availableCategories.length > 3 ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3' : 'grid grid-cols-1 sm:grid-cols-3 gap-3'}>
+                      {availableCategories.map((c) => {
+                        const displayFee = c.slabs?.[activeSlab] ?? c.fee;
+                        return (
+                          <div
+                            key={c.id}
+                            onClick={() => setFormData(prev => ({ ...prev, category: c.name }))}
+                            className={`relative overflow-hidden p-4 rounded-xl border-2 cursor-pointer transition-all flex flex-col justify-between ${
+                              formData.category === c.name
+                                ? 'border-[#003399] bg-[#EBF1FA]/80 shadow-xs ring-1 ring-[#003399]'
+                                : 'border-[#E5DCCB] hover:border-[#003399] bg-[#FFFDF9]'
+                            }`}
+                          >
+                            <div>
+                              <div className="flex items-center justify-between mb-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#003399]/10 text-[#003399]">
+                                  {c.badge}
+                                </span>
+                                <span className="font-manrope font-extrabold text-base text-[#003399]">
+                                  ₹{displayFee.toLocaleString('en-IN')}
+                                </span>
+                              </div>
+                              <span className="text-sm font-bold text-[#182230] block">{c.name}</span>
+                              <span className="text-[11px] text-[#556070] mt-1 block leading-snug">{c.description}</span>
                             </div>
-                            <span className="text-sm font-bold text-[#182230] block">{c.name}</span>
-                            <span className="text-[11px] text-[#556070] mt-1 block leading-snug">{c.description}</span>
+                            <span className="text-[9.5px] text-[#556070] mt-2 block font-medium">
+                              {c.id === 'live-test-10' ? 'Exact ₹10 total (no GST)' : '+ 18% GST at checkout'}
+                            </span>
                           </div>
-                          <span className="text-[9.5px] text-[#556070] mt-2 block font-medium">
-                            {c.id === 'live-test-10' ? 'Exact ₹10 total (no GST)' : '+ 18% GST at checkout'}
-                          </span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
 
                     {/* 2. Speciality Drop-Down (Official Organizing Directive) */}
@@ -957,6 +1001,28 @@ export const RegistrationPage: React.FC = () => {
                     </div>
                   )}
 
+                  <div className="p-3.5 rounded-xl bg-[#FAF5ED] border border-[#E5DCCB]">
+                    <label className="flex items-start gap-2.5 cursor-pointer text-xs text-[#182230] leading-relaxed">
+                      <input
+                        type="checkbox"
+                        checked={termsAccepted}
+                        onChange={(e) => setTermsAccepted(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#003399] rounded cursor-pointer flex-shrink-0"
+                        required
+                      />
+                      <span>
+                        I confirm that the delegate details submitted above are accurate and I agree to the TNSCON 2027{' '}
+                        <Link to="/terms-conditions" target="_blank" className="text-[#003399] font-semibold underline hover:text-[#D49B00]">
+                          Terms &amp; Conditions and Cancellation/Refund Policy
+                        </Link>{' '}
+                        and{' '}
+                        <Link to="/privacy-policy" target="_blank" className="text-[#003399] font-semibold underline hover:text-[#D49B00]">
+                          Privacy Policy
+                        </Link>.
+                      </span>
+                    </label>
+                  </div>
+
                   <div className="pt-4 border-t border-[#E5DCCB]">
                     <button
                       type="submit"
@@ -982,7 +1048,7 @@ export const RegistrationPage: React.FC = () => {
                           Registration Particulars
                         </span>
                         <strong className="text-base text-[#182230] font-bold block">
-                          {formData.category} Registration (Early Bird) • {formData.speciality}
+                          {formData.category} Registration ({SLAB_LABELS[activeSlab].short}) • {formData.speciality}
                         </strong>
                         {formData.includeWorkshop && (
                           <span className="text-xs text-[#D49B00] font-semibold block mt-0.5">
@@ -1304,11 +1370,11 @@ export const RegistrationPage: React.FC = () => {
                           category: registrationCategories[0].name,
                           speciality: 'Neurosurgery',
                           attendNeurologyCme: 'Yes',
-                          fee: registrationCategories[0].fee + Math.round(registrationCategories[0].fee * 0.18),
-                          baseFee: registrationCategories[0].fee,
+                          fee: (registrationCategories[0].slabs?.[activeSlab] ?? registrationCategories[0].fee) + Math.round((registrationCategories[0].slabs?.[activeSlab] ?? registrationCategories[0].fee) * 0.18),
+                          baseFee: registrationCategories[0].slabs?.[activeSlab] ?? registrationCategories[0].fee,
                           workshopFee: 0,
-                          subtotalFee: registrationCategories[0].fee,
-                          gstFee: Math.round(registrationCategories[0].fee * 0.18),
+                          subtotalFee: registrationCategories[0].slabs?.[activeSlab] ?? registrationCategories[0].fee,
+                          gstFee: Math.round((registrationCategories[0].slabs?.[activeSlab] ?? registrationCategories[0].fee) * 0.18),
                           includeWorkshop: false,
                           transactionId: '',
                           paymentScreenshot: null
