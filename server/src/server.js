@@ -1016,7 +1016,7 @@ app.post('/api/admin/registrations/:id/send-verification-email', authenticateAdm
   }
 });
 
-// Delete Registration (blocked for Paid or Verified records for audit compliance)
+// Delete Registration (allows unpaid/test deletions directly; paid non-test records require explicit ?confirmPaid=true)
 app.delete('/api/admin/registrations/:id', authenticateAdmin, async (req, res) => {
   try {
     const { id } = req.params;
@@ -1028,13 +1028,19 @@ app.delete('/api/admin/registrations/:id', authenticateAdmin, async (req, res) =
       return res.status(404).json({ error: `Registration ${id} not found.` });
     }
 
-    if (isRegistrationPaid(existing)) {
+    const isTestTier = existing.category === 'Live Payment Test (₹10)';
+    const confirmPaid = req.query.confirmPaid === 'true';
+
+    if (isRegistrationPaid(existing) && !isTestTier && !confirmPaid) {
       return res.status(400).json({
-        error: 'Paid or verified registrations cannot be deleted for financial, receipt, and GST audit compliance.'
+        error: 'Paid or verified registrations require explicit confirmation (confirmPaid=true) for financial audit compliance.'
       });
     }
 
     await prisma.registration.delete({ where });
+    console.log(
+      `[AUDIT] Admin=${req.admin?.username || 'unknown'} deleted registration=${existing.registrationId} (category=${existing.category}, fee=${existing.fee}, paymentStatus=${existing.paymentStatus})`
+    );
 
     return res.json({ success: true, message: `Registration ${existing.registrationId || id} deleted successfully.` });
   } catch (error) {

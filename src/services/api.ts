@@ -611,10 +611,11 @@ export const api = {
   },
 
   // Delete Registration
-  async deleteRegistration(id: number | string) {
+  async deleteRegistration(id: number | string, confirmPaid = false) {
     const token = this.getAdminToken();
     try {
-      const res = await fetch(`${API_BASE}/admin/registrations/${id}`, {
+      const qs = confirmPaid ? '?confirmPaid=true' : '';
+      const res = await fetch(`${API_BASE}/admin/registrations/${id}${qs}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });

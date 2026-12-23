@@ -170,12 +170,21 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  const handleDeleteRegistration = async (id: number | string, identifier: string) => {
-    if (!window.confirm(`Are you sure you want to permanently delete registration ${identifier}? This action cannot be undone.`)) {
+  const handleDeleteRegistration = async (reg: any, identifier: string) => {
+    const isPaidNonTest = isPaidRegistration(reg) && reg.category !== 'Live Payment Test (₹10)';
+    if (isPaidNonTest) {
+      const typed = window.prompt(
+        `WARNING: ${identifier} has a PAID/VERIFIED payment (₹${Number(reg.fee || 0).toLocaleString('en-IN')}).\n\nDeleting a paid registration permanently removes its database record and payment receipt history.\nType DELETE to confirm permanent deletion:`
+      );
+      if (!typed || typed.trim().toUpperCase() !== 'DELETE') {
+        return;
+      }
+    } else if (!window.confirm(`Are you sure you want to permanently delete registration ${identifier}? This action cannot be undone.`)) {
       return;
     }
+
     try {
-      await api.deleteRegistration(id);
+      await api.deleteRegistration(reg.id, isPaidNonTest);
       setSelectedReg(null);
       await loadData();
       alert(`Registration ${identifier} was permanently deleted.`);
@@ -741,18 +750,16 @@ export const AdminPage: React.FC = () => {
                               >
                                 Review & Verify
                               </button>
-                              {!isPaidRegistration(reg) && (
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleDeleteRegistration(reg.id, `${reg.registrationId} (${reg.firstName} ${reg.lastName || ''})`);
-                                  }}
-                                  className="p-1 rounded hover:bg-red-50 text-red-500 hover:text-red-700 transition-colors cursor-pointer"
-                                  title="Delete unpaid / duplicate test registration"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteRegistration(reg, `${reg.registrationId} (${reg.firstName} ${reg.lastName || ''})`);
+                                }}
+                                className="p-1.5 rounded hover:bg-red-50 text-red-500 hover:text-red-700 transition-colors cursor-pointer"
+                                title="Delete registration"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -1065,16 +1072,14 @@ export const AdminPage: React.FC = () => {
                 </button>
               )}
 
-              {!isPaidRegistration(selectedReg) && (
-                <button
-                  onClick={() => handleDeleteRegistration(selectedReg.id, `${selectedReg.registrationId} (${selectedReg.firstName})`)}
-                  className="py-2.5 px-3 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer ml-auto"
-                  title="Permanently remove unpaid duplicate or test registration"
-                >
-                  <Trash2 className="w-4 h-4 text-red-600" />
-                  <span>Delete</span>
-                </button>
-              )}
+              <button
+                onClick={() => handleDeleteRegistration(selectedReg, `${selectedReg.registrationId} (${selectedReg.firstName})`)}
+                className="py-2.5 px-3 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer ml-auto"
+                title="Permanently delete registration"
+              >
+                <Trash2 className="w-4 h-4 text-red-600" />
+                <span>Delete</span>
+              </button>
             </div>
           </div>
         </div>
