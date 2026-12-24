@@ -1031,3 +1031,45 @@ test('reconcilePendingPayments recovers stale captured payments and retries unse
   assert.equal(db.registrations[0].razorpayPaymentId, 'pay_bg_reconcile_1');
   assert.equal(sentEmails.length, 1);
 });
+
+test('Cron reconciliation endpoint enforces CRON_SECRET via timing-safe header check', async () => {
+  const prevSecret = process.env.CRON_SECRET;
+  const origPayFindMany = prisma.payment.findMany;
+  const origRegFindMany = prisma.registration.findMany;
+
+  prisma.payment.findMany = async () => [];
+  prisma.registration.findMany = async () => [];
+
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    delete process.env.CRON_SECRET;
+    const unconfiguredRes = await fetch(`${baseUrl}/api/cron/reconcile`, { method: 'POST' });
+    assert.equal(unconfiguredRes.status, 503);
+
+    process.env.CRON_SECRET = 'staging_cron_secret_123456';
+    const wrongRes = await fetch(`${baseUrl}/api/cron/reconcile`, {
+      method: 'POST',
+      headers: { 'x-cron-secret': 'wrong_secret' }
+    });
+    assert.equal(wrongRes.status, 401);
+
+    const okRes = await fetch(`${baseUrl}/api/cron/reconcile`, {
+      method: 'POST',
+      headers: { 'x-cron-secret': 'staging_cron_secret_123456' }
+    });
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.equal(okJson.success, true);
+    assert.equal(okJson.summary.checkedPending, 0);
+  } finally {
+    prisma.payment.findMany = origPayFindMany;
+    prisma.registration.findMany = origRegFindMany;
+    if (prevSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = prevSecret;
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

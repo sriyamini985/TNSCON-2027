@@ -1269,6 +1269,39 @@ app.post('/api/admin/payments/reconcile', authenticateAdmin, async (req, res) =>
   }
 });
 
+// Cron-triggered Payment Reconciliation (for platforms like Hostinger lsnode that stop idle processes)
+app.post('/api/cron/reconcile', async (req, res) => {
+  const configuredSecret = (process.env.CRON_SECRET || '').trim();
+  if (!configuredSecret) {
+    return res.status(503).json({ error: 'CRON_SECRET is not configured on this server.' });
+  }
+
+  const headerSecret = req.headers['x-cron-secret'] ||
+    (req.headers['authorization']?.startsWith('Bearer ') ? req.headers['authorization'].slice(7) : '');
+  const supplied = String(headerSecret || '').trim();
+
+  const expectedBuf = Buffer.from(configuredSecret, 'utf8');
+  const suppliedBuf = Buffer.from(supplied, 'utf8');
+  if (expectedBuf.length !== suppliedBuf.length || !crypto.timingSafeEqual(expectedBuf, suppliedBuf)) {
+    return res.status(401).json({ error: 'Invalid cron secret.' });
+  }
+
+  try {
+    const olderThanMinutes = Number(req.body?.olderThanMinutes ?? 5);
+    const limit = Number(req.body?.limit ?? 25);
+    const summary = await reconcilePendingPayments({
+      db: prisma,
+      emailSender: sendRazorpayPaymentSuccessEmail,
+      olderThanMinutes: Number.isFinite(olderThanMinutes) ? olderThanMinutes : 5,
+      limit: Number.isFinite(limit) ? limit : 25
+    });
+    return res.json({ success: true, summary });
+  } catch (error) {
+    console.error('Cron payment reconciliation error:', error);
+    return res.status(500).json({ error: error.message || 'Payment reconciliation failed.' });
+  }
+});
+
 // Centralized Error Handling Middleware (Catches Multer, validation, and runtime errors)
 app.use((err, req, res, next) => {
   if (err.name === 'MulterError') {
