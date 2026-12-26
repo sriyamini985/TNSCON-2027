@@ -135,7 +135,7 @@ export const CountdownModal: React.FC<CountdownModalProps> = ({ isOpen, onClose 
           <div className="md:col-span-7 flex flex-col justify-between h-full py-0.5 pr-0 md:pr-2">
             
             {/* Top Announcement Badge */}
-            <div className="flex items-center justify-between gap-2 mb-2 pr-10 md:pr-0">
+            <div className="flex items-center justify-between gap-2 mb-2 pr-12">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#003399]/10 border border-[#003399]/25 text-[11px] font-bold text-[#003399]">
                 <Sparkles className="w-3.5 h-3.5 text-[#D49B00]" />
                 <span id="countdown-modal-title">Official Conference Announcement</span>

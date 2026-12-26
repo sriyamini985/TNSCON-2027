@@ -54,26 +54,26 @@ export const Navbar: React.FC = () => {
           : 'bg-[#FAF5ED] border-[#E5DCCB]'
       }`}
     >
-      <div className="max-w-[1240px] mx-auto px-4 sm:px-6 h-[64px] lg:h-[76px] flex items-center justify-between gap-4 sm:gap-6">
+      <div className="max-w-[1240px] mx-auto px-3 sm:px-6 h-[64px] lg:h-[76px] flex items-center justify-between gap-2 sm:gap-4 xl:gap-6">
         
         {/* Left: Official Logo + Un-truncated Two-Line Wordmark */}
         <Link
           to="/"
-          className="flex items-center gap-3.5 flex-shrink-0 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#003399] focus-visible:ring-offset-2 rounded-lg py-1"
+          className="flex items-center gap-2 sm:gap-3.5 min-w-0 flex-1 lg:flex-initial lg:flex-shrink-0 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#003399] focus-visible:ring-offset-2 rounded-lg py-1"
           aria-label="TNSCON 2027 — Telangana Neurosciences Society Home"
         >
           <img
             src="/assets/images/tnscon_logo.png"
             alt="TNSCON 2027 Official Logo"
-            className="h-[44px] w-auto object-contain flex-shrink-0 transition-transform duration-200 group-hover:scale-[1.02]"
+            className="h-9 sm:h-[44px] w-auto object-contain flex-shrink-0 transition-transform duration-200 group-hover:scale-[1.02]"
             width="115"
             height="44"
           />
-          <div className="flex flex-col text-left whitespace-nowrap">
-            <span className="font-bold text-[#003399] text-[18px] lg:text-[20px] leading-tight tracking-tight">
+          <div className="flex flex-col text-left min-w-0">
+            <span className="font-bold text-[#003399] text-base sm:text-[18px] xl:text-[20px] leading-tight tracking-tight truncate">
               TNSCON 2027
             </span>
-            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#556070] leading-none mt-0.5">
+            <span className="text-[9.5px] sm:text-[10.5px] xl:text-[11px] font-semibold uppercase tracking-[0.04em] sm:tracking-[0.06em] text-[#556070] leading-none mt-0.5 truncate">
               Telangana Neurosciences Society
             </span>
           </div>
@@ -82,7 +82,7 @@ export const Navbar: React.FC = () => {
         {/* Center: Exactly 6 Navigation Links (Desktop, single line, no wrapping) */}
         <nav
           aria-label="Primary Navigation"
-          className="hidden lg:flex items-center gap-7 xl:gap-8 whitespace-nowrap"
+          className="hidden lg:flex items-center gap-4 xl:gap-7 whitespace-nowrap"
         >
           {siteContent.navLinks.map((link) => (
             <NavLink
@@ -90,7 +90,7 @@ export const Navbar: React.FC = () => {
               to={link.path}
               end={link.path === '/'}
               className={({ isActive }) =>
-                `group relative text-[15px] font-medium whitespace-nowrap transition-colors duration-200 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#003399] focus-visible:ring-offset-2 rounded-sm ${
+                `group relative text-sm xl:text-[15px] font-medium whitespace-nowrap transition-colors duration-200 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#003399] focus-visible:ring-offset-2 rounded-sm ${
                   isActive
                     ? 'text-[#003399] font-semibold'
                     : 'text-[#182230] hover:text-[#003399]'
@@ -115,12 +115,12 @@ export const Navbar: React.FC = () => {
         </nav>
 
         {/* Right: Society Portal Link & Primary CTA Button (Desktop) */}
-        <div className="hidden lg:flex items-center gap-3 flex-shrink-0">
+        <div className="hidden lg:flex items-center gap-2 xl:gap-3 flex-shrink-0">
           <a
             href="https://www.telangananeuro.com/"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold text-[#003399] hover:bg-[#EBF1FA] border border-[#003399]/20 transition-colors shadow-2xs"
+            className="inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-lg text-xs font-bold text-[#003399] hover:bg-[#EBF1FA] border border-[#003399]/20 transition-colors shadow-2xs whitespace-nowrap"
             title="Visit Telangana Neurosciences Society Official Website"
           >
             <Globe className="w-3.5 h-3.5 text-[#D49B00]" />
@@ -132,12 +132,12 @@ export const Navbar: React.FC = () => {
             to={siteContent.navbarCta.path}
             text={siteContent.navbarCta.label}
             variant="blue"
-            className="py-2.5 px-6 text-sm"
+            className="py-2 xl:py-2.5 px-4 xl:px-6 text-xs xl:text-sm"
           />
         </div>
 
         {/* Mobile Hamburger Button (<1024px) */}
-        <div className="flex lg:hidden items-center">
+        <div className="flex lg:hidden items-center flex-shrink-0">
           <button
             type="button"
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}

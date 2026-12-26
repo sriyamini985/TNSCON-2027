@@ -571,10 +571,10 @@ export const RegistrationPage: React.FC = () => {
         <div className="max-w-[1240px] mx-auto px-4 sm:px-6">
           
           {/* Top Tabs */}
-          <div className="flex overflow-x-auto no-scrollbar border-b border-[#E5DCCB] mb-8 gap-1 whitespace-nowrap">
+          <div className="flex flex-wrap border-b border-[#E5DCCB] mb-8 gap-1">
             <button
               onClick={() => setActiveTab('register')}
-              className={`py-3 px-4 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors whitespace-nowrap ${
+              className={`py-2.5 sm:py-3 px-3.5 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors ${
                 activeTab === 'register'
                   ? 'border-[#003399] text-[#003399] bg-[#FFFDF9] rounded-t-lg'
                   : 'border-transparent text-[#556070] hover:text-[#003399]'
@@ -584,17 +584,17 @@ export const RegistrationPage: React.FC = () => {
             </button>
             <button
               onClick={() => setActiveTab('fees')}
-              className={`py-3 px-4 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors whitespace-nowrap ${
+              className={`py-2.5 sm:py-3 px-3.5 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors ${
                 activeTab === 'fees'
                   ? 'border-[#003399] text-[#003399] bg-[#FFFDF9] rounded-t-lg'
                   : 'border-transparent text-[#556070] hover:text-[#003399]'
               }`}
             >
-              Fee Structure & Tariff Grid
+              Fee Structure &amp; Tariff Grid
             </button>
             <button
               onClick={() => setActiveTab('lookup')}
-              className={`py-3 px-4 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors whitespace-nowrap ${
+              className={`py-2.5 sm:py-3 px-3.5 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors ${
                 activeTab === 'lookup'
                   ? 'border-[#003399] text-[#003399] bg-[#FFFDF9] rounded-t-lg'
                   : 'border-transparent text-[#556070] hover:text-[#003399]'

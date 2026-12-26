@@ -187,11 +187,13 @@ export const generateRegistrationReceiptPDF = (data: {
   doc.setFontSize(8.5);
   doc.setTextColor(...textDark);
   const instructions = [
-    '• Venue: Conference Hall, Rajeev Gandhi Terminal, Begumpet Airport, Hyderabad, Telangana.',
+    '• Venue: Conference Hall, Rajiv Gandhi Terminal, Begumpet Airport, Hyderabad, Telangana.',
     '• Dates: 12th to 14th March 2027. Reporting time 08:00 AM on Day 1 for registration kit collection.',
-    '• Please present this provisional receipt along with government/institutional photo ID at the badge counter.',
+    isPaid
+      ? '• Please present this official receipt along with government/institutional photo ID at the badge counter.'
+      : '• Please present this provisional receipt along with government/institutional photo ID at the badge counter.',
     '• Presenting authors must submit verified final slides at the conference preview room on or before their assigned slot.',
-    '• For queries or assistance, contact: secretariat@tnscon2027hyd.com | +91 40 2345 6789.'
+    '• For queries or assistance, contact: secretariat@tnscon2027hyd.com | +91-94927 59745.'
   ];
 
   let iyPos = 230;

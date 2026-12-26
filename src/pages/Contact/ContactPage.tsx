@@ -128,7 +128,7 @@ export const ContactPage: React.FC = () => {
                     />
                     <div>
                       <strong className="text-[#003399] block">{leadershipData.organizingChairman.name}</strong>
-                      <p className="text-[#556070]">{leadershipData.organizingChairman.role} • {leadershipData.organizingChairman.designation}</p>
+                      <p className="text-[#556070]">{leadershipData.organizingChairman.role} • {leadershipData.organizingChairman.institution}</p>
                     </div>
                   </div>
 
@@ -140,7 +140,7 @@ export const ContactPage: React.FC = () => {
                     />
                     <div>
                       <strong className="text-[#003399] block">{leadershipData.organizingSecretary.name}</strong>
-                      <p className="text-[#556070]">{leadershipData.organizingSecretary.role} • {leadershipData.organizingSecretary.designation}</p>
+                      <p className="text-[#556070]">{leadershipData.organizingSecretary.role} • {leadershipData.organizingSecretary.institution}</p>
                     </div>
                   </div>
                 </div>

@@ -216,10 +216,10 @@ export const AbstractSubmissionPage: React.FC = () => {
           
           {/* Navigation Tabs */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between border-b border-[#E5DCCB] mb-8 gap-4">
-            <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0">
+            <div className="flex flex-wrap items-center gap-1 sm:gap-2 pb-1 sm:pb-0">
               <button
                 onClick={() => setActiveTab('submit')}
-                className={`py-3 px-4 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors whitespace-nowrap ${
+                className={`py-2.5 sm:py-3 px-3.5 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors ${
                   activeTab === 'submit'
                     ? 'border-[#003399] text-[#003399] bg-[#FFFDF9] rounded-t-lg'
                     : 'border-transparent text-[#556070] hover:text-[#003399]'
@@ -229,17 +229,17 @@ export const AbstractSubmissionPage: React.FC = () => {
               </button>
               <button
                 onClick={() => setActiveTab('guidelines')}
-                className={`py-3 px-4 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors whitespace-nowrap ${
+                className={`py-2.5 sm:py-3 px-3.5 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors ${
                   activeTab === 'guidelines'
                     ? 'border-[#003399] text-[#003399] bg-[#FFFDF9] rounded-t-lg'
                     : 'border-transparent text-[#556070] hover:text-[#003399]'
                 }`}
               >
-                Guidelines & Topics
+                Guidelines &amp; Topics
               </button>
               <button
                 onClick={() => setActiveTab('status')}
-                className={`py-3 px-4 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors whitespace-nowrap ${
+                className={`py-2.5 sm:py-3 px-3.5 sm:px-6 font-bold text-xs sm:text-sm border-b-2 cursor-pointer transition-colors ${
                   activeTab === 'status'
                     ? 'border-[#003399] text-[#003399] bg-[#FFFDF9] rounded-t-lg'
                     : 'border-transparent text-[#556070] hover:text-[#003399]'

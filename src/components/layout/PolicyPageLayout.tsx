@@ -93,6 +93,9 @@ export const PolicyPageLayout: React.FC<PolicyPageLayoutProps> = ({
 
 export const PolicyContactCard: React.FC<{ introText: string }> = ({ introText }) => {
   const { secretariat, conferenceManager } = siteContent.footer;
+  const secretariatTel = (secretariat as { phoneRaw?: string }).phoneRaw || secretariat.phone.replace(/[^+\d]/g, '');
+  const managerTel = conferenceManager.phoneRaw || conferenceManager.phone.replace(/[^+\d]/g, '');
+
   return (
     <div className="space-y-4">
       <p className="text-sm sm:text-[15px] text-[#556070] leading-relaxed">{introText}</p>
@@ -101,7 +104,7 @@ export const PolicyContactCard: React.FC<{ introText: string }> = ({ introText }
           <span className="text-[10.5px] uppercase font-bold tracking-wider text-[#D49B00] block">
             Conference Secretariat
           </span>
-          <p className="font-bold text-[#003399]">{secretariat.name}</p>
+          <p className="font-bold text-[#003399]">{secretariat.contactPerson}</p>
           <p className="text-[#556070] text-xs">{secretariat.organization}</p>
           <a
             href={`mailto:${secretariat.email}`}
@@ -111,7 +114,7 @@ export const PolicyContactCard: React.FC<{ introText: string }> = ({ introText }
             <span>{secretariat.email}</span>
           </a>
           <a
-            href={`tel:${secretariat.phoneRaw}`}
+            href={`tel:${secretariatTel}`}
             className="flex items-center gap-2 text-[#182230] hover:text-[#003399] font-medium"
           >
             <Phone className="w-3.5 h-3.5 text-[#D49B00] flex-shrink-0" />
@@ -123,8 +126,8 @@ export const PolicyContactCard: React.FC<{ introText: string }> = ({ introText }
           <span className="text-[10.5px] uppercase font-bold tracking-wider text-[#D49B00] block">
             Conference Manager
           </span>
-          <p className="font-bold text-[#003399]">{conferenceManager.company}</p>
-          <p className="text-[#556070] text-xs">{conferenceManager.name}</p>
+          <p className="font-bold text-[#003399]">{conferenceManager.companyName}</p>
+          <p className="text-[#556070] text-xs">{conferenceManager.contactPerson}</p>
           <a
             href={`mailto:${conferenceManager.email}`}
             className="flex items-center gap-2 text-[#182230] hover:text-[#003399] pt-1 font-medium"
@@ -133,7 +136,7 @@ export const PolicyContactCard: React.FC<{ introText: string }> = ({ introText }
             <span>{conferenceManager.email}</span>
           </a>
           <a
-            href={`tel:${conferenceManager.phoneRaw}`}
+            href={`tel:${managerTel}`}
             className="flex items-center gap-2 text-[#182230] hover:text-[#003399] font-medium"
           >
             <Phone className="w-3.5 h-3.5 text-[#D49B00] flex-shrink-0" />

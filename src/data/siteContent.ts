@@ -240,6 +240,7 @@ export const siteContent = {
       addressLine1: '# 3-4-1, 3rd Floor, SKS Neuro, Chapel Road',
       addressLine2: 'Hyderabad, Telangana – 500001, India',
       phone: '+91-94927 59745',
+      phoneRaw: '+919492759745',
       email: 'secretariat@tnscon2027hyd.com',
     },
     conferenceManager: {

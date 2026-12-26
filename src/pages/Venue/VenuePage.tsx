@@ -85,7 +85,7 @@ export const VenuePage: React.FC = () => {
               Begumpet Airport, Hyderabad
             </h1>
             <p className="text-sm text-[#FAF5ED]/85 font-light leading-relaxed">
-              Conference Hall, Rajeev Gandhi Terminal, Begumpet Airport, Hyderabad, Telangana.
+              Conference Hall, Rajiv Gandhi Terminal, Begumpet Airport, Hyderabad, Telangana.
             </p>
           </div>
         </div>
@@ -188,7 +188,7 @@ export const VenuePage: React.FC = () => {
 
           {/* Accommodation Options */}
           <div className="space-y-6">
-            <div className="flex items-center justify-between border-b border-[#E5DCCB] pb-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5DCCB] pb-3">
               <div>
                 <span className="text-xs uppercase tracking-widest font-bold text-[#003399]">
                   Accommodation Options

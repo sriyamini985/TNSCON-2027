@@ -35,7 +35,7 @@ function AppContent() {
 
   return (
     <div
-      className="min-h-screen flex flex-col font-sans text-[#182230] bg-[#FAF5ED] selection:bg-[#003399] selection:text-white"
+      className="min-h-screen overflow-x-hidden flex flex-col font-sans text-[#182230] bg-[#FAF5ED] selection:bg-[#003399] selection:text-white"
       style={
         !isHomePage
           ? {

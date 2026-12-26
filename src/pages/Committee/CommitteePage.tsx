@@ -68,7 +68,7 @@ export const CommitteePage: React.FC = () => {
       </section>
 
       {/* Main Content Area */}
-      <main className="max-w-[1240px] mx-auto px-4 sm:px-6 py-12 lg:py-20 space-y-16 lg:space-y-20">
+      <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-12 lg:py-20 space-y-16 lg:space-y-20">
 
         {/* ========================================================= */}
         {/* 1. STARTING 4 ORGANIZING COMMITTEE MEMBERS WITH PHOTO HOLDER */}
@@ -96,12 +96,12 @@ export const CommitteePage: React.FC = () => {
                 className="relative overflow-hidden bg-[#FFFDF9] rounded-2xl p-5 border border-[#E5DCCB] shadow-sm hover:shadow-md hover:-translate-y-1 hover:border-[#003399] transition-all duration-200 flex flex-col text-center group"
               >
                 {/* Photo Frame */}
-                <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-gradient-to-br from-[#001A4D] to-[#003399] border-2 border-[#D49B00] shadow-md flex items-center justify-center mx-auto mb-4 group-hover:scale-[1.01] group-hover:border-[#003399] transition-all duration-200">
+                <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-gradient-to-b from-[#FAF5ED] to-[#EBF1FA] border-2 border-[#D49B00] shadow-md flex items-center justify-center mx-auto mb-4 group-hover:scale-[1.01] group-hover:border-[#003399] transition-all duration-200">
                   {leader.photo ? (
                     <img
                       src={leader.photo}
                       alt={leader.name}
-                      className="w-full h-full object-cover object-center"
+                      className="w-full h-full object-cover object-top"
                     />
                   ) : (
                     <div className="w-20 h-20 rounded-full bg-white/10 border-2 border-[#D49B00]/50 text-[#FFCC00] font-serif text-2xl font-bold flex items-center justify-center shadow-md">
@@ -465,7 +465,7 @@ export const CommitteePage: React.FC = () => {
           </a>
         </div>
 
-      </main>
+      </div>
 
     </div>
   );
